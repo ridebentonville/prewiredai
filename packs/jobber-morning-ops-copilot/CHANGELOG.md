@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.2.1 (draft), 2026-11-28 (America/Chicago)
+
+Fixes from the adversarial review of v0.2.0. Still untested against a live Jobber account; nothing pushed or deployed.
+
+- **P1 pagination metadata: fixed.** `mergeJobberPages` and `normalizeJobberGraphql` validate `pageInfo` on every page (`jobberPageInfoProblem`): `hasNextPage` must be boolean, `endCursor` a string or null. A malformed page rejects the whole root. A page that reports more results without a cursor is a distinct "missing cursor" failure, and a repeated cursor is detected. Previously `pageInfo: {}` on a later page silently produced a partial digest with no Heads-up. The pilot guide now explains these messages separately from the page-cap warning.
+- **P2 version guard: fixed.** Impossible dates such as `2026-09-31` or `2027-02-29` are rejected (live branch only). Active-version verification stays manual.
+- **P2 PKCE wording: fixed.** Setup guide now says to enable S256 PKCE from the start per Jobber's authorization guide; only the n8n credential behavior stays [TBD live].
+- **P2 amount leaf replacement: documented.** Replacing a confirmed leaf also needs a GraphQL alias or a mapper update plus test.
+- **P2 draft prices: left as-is** on purpose (internal draft, not approved for the site); listed as an open item for Bryce in the build summary.
+- Tests: 177 passed (was 173). Both workflow JSONs regenerated.
+
 ## v0.2.0 (draft), 2026-11-28 (America/Chicago)
 
 "Audit fixes + live read-only pilot kit". Applies the 2026-11-27 Codex audit of the pack against Jobber's public developer docs. Still NOT tested against a live Jobber account; nothing deployed; both workflows still import inactive with testMode on, fictional sample data and PLACEHOLDER_* credentials. Still zero write-back (queries only).

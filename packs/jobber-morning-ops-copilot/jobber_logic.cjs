@@ -140,6 +140,13 @@ function quoteStatusKey(raw) {
 }
 
 // @@SECTION settings
+// YYYY-MM-DD that is also a real calendar date (rejects 2026-09-31, 2026-02-30, 2027-02-29).
+function isRealCalendarDate(v) {
+  const m = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.exec(String(v));
+  if (!m) return false;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
+}
 function prepareSettings(cfg, nowMs) {
   const notes = [];
   let source = lc(cfg.source);
@@ -174,7 +181,7 @@ function prepareSettings(cfg, nowMs) {
   };
   // Live branch only: Jobber requires an ACTIVE API version in X-JOBBER-GRAPHQL-VERSION on every request.
   // This guard only checks the date shape; whether the version is still active must be confirmed in Jobber's changelog.
-  if (source === 'jobber' && !/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(s.jobberGraphqlVersion)) {
+  if (source === 'jobber' && !isRealCalendarDate(s.jobberGraphqlVersion)) {
     throw new Error('Config jobberGraphqlVersion must be an active Jobber API version date in YYYY-MM-DD format (documented newest at build time: 2026-09-25).');
   }
   Object.keys(DEFAULTS).filter(function (k) { return k !== 'quoteStalledDays'; }).forEach(function (k) {
@@ -715,10 +722,20 @@ function gqlIso(v, tz, notes, label, dst) {
 // pages make the whole root unusable (reported as a Heads-up, never a partial silent read). The last page's
 // pageInfo is kept so a reached page cap still reports hasNextPage = true.
 const JOBBER_MAX_PAGES_PER_ROOT = 20;
+// Returns a plain-language reason when a connection's pageInfo cannot be trusted, else ''.
+// hasNextPage must be a boolean, endCursor a string or null, and a page that asks for another page must carry a cursor.
+function jobberPageInfoProblem(pi) {
+  if (!pi || typeof pi !== 'object' || Array.isArray(pi)) return 'pageInfo is missing or not an object';
+  if (typeof pi.hasNextPage !== 'boolean') return 'pageInfo.hasNextPage is missing or not a boolean';
+  if (pi.endCursor !== null && pi.endCursor !== undefined && typeof pi.endCursor !== 'string') return 'pageInfo.endCursor is not a string';
+  if (pi.hasNextPage === true && (typeof pi.endCursor !== 'string' || pi.endCursor === '')) return 'a page reported more results (hasNextPage true) but gave no endCursor (missing cursor), so the next page cannot be requested';
+  return '';
+}
 function mergeJobberPages(items, key) {
   const nodes = [];
   let pageInfo = null;
   let pages = 0;
+  const cursors = new Set();
   for (const item of (items || [])) {
     const r = item && item.json;
     if (r && Array.isArray(r.errors) && r.errors.length) return r;
@@ -726,6 +743,13 @@ function mergeJobberPages(items, key) {
     const connection = r && r.data && r.data[key];
     if (pageNodes === null || !connection || !connection.pageInfo) {
       return { errors: [{ message: 'Expected a Jobber connection page with nodes and pageInfo' + (r && r.error ? ' (request failed: ' + String(r.error.message || r.error).slice(0, 120) + ')' : '') }] };
+    }
+    const problem = jobberPageInfoProblem(connection.pageInfo);
+    if (problem) return { errors: [{ message: 'Malformed pagination on page ' + (pages + 1) + ': ' + problem }] };
+    const cursor = connection.pageInfo.endCursor;
+    if (typeof cursor === 'string' && cursor !== '') {
+      if (cursors.has(cursor)) return { errors: [{ message: 'Repeated cursor "' + cursor.slice(0, 40) + '" on page ' + (pages + 1) + ': Jobber returned a cursor already used, so paging would loop' }] };
+      cursors.add(cursor);
     }
     for (const node of pageNodes) nodes.push(node);
     pageInfo = connection.pageInfo;
@@ -758,10 +782,15 @@ function normalizeJobberGraphql(settings, raw) {
       headsUp.push('Jobber "' + k + '" read returned no usable data.');
       return;
     }
-    out.supplied[k] = true;
     const d = r && r.data ? r.data : r;
     const pi = d && d[k] && d[k].pageInfo;
-    if (pi && pi.hasNextPage === true) headsUp.push('Jobber "' + k + '" stopped with more pages available (' + nodes.length + ' records read, cap ' + JOBBER_MAX_PAGES_PER_ROOT + ' requests per root). Counts, totals and ranking are incomplete.');
+    const piProblem = jobberPageInfoProblem(pi);
+    if (piProblem) {
+      headsUp.push('Jobber "' + k + '" pagination could not be trusted (' + piProblem + '). That part of the digest is skipped rather than shown partial.');
+      return;
+    }
+    out.supplied[k] = true;
+    if (pi.hasNextPage === true) headsUp.push('Jobber "' + k + '" stopped with more pages available (' + nodes.length + ' records read, cap ' + JOBBER_MAX_PAGES_PER_ROOT + ' requests per root). Counts, totals and ranking are incomplete.');
     const seen = new Set();
     let skipped = 0;
     nodes.forEach(function (n) {
@@ -1148,6 +1177,6 @@ module.exports = {
   isBlank, parseTime, localDate, dayDiff, fmtMoney, headerKey, jobStatusKey, invoiceStatusKey, quoteStatusKey,
   prepareSettings, parseCsvTable, parseCsv, canonicalizeRows, resolveWall, toIsoInZone, toLocalDate, parseMoney,
   prepareReport, normalizeReportExport, normalizeJobsExport, normalizeInvoicesExport, normalizeQuotesExport,
-  classifyCsvTable, datasetFromCsvFiles, mergeJobberPages, normalizeJobberGraphql,
+  classifyCsvTable, datasetFromCsvFiles, mergeJobberPages, jobberPageInfoProblem, isRealCalendarDate, normalizeJobberGraphql,
   jobsQueue, invoicingQueue, quoteQueue, runTriage, renderMessage,
 };

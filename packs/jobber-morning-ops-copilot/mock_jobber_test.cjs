@@ -177,6 +177,8 @@ check('live digest: version guard rejects blank / non-date versions on the live 
   ['', '   ', undefined, 'PASTE_API_VERSION_HERE', '2026-9-25', '20260925', '2026-13-01', '2026-00-10', '2026-09-32', 'v2026-09-25'].forEach((v) => {
     assert.throws(() => logic.prepareSettings({ source: 'jobber', jobberGraphqlVersion: v }, 0), /jobberGraphqlVersion must be an active Jobber API version date in YYYY-MM-DD/, String(v));
   });
+  ['2026-09-31', '2026-02-30', '2027-02-29', '2026-04-31', '2026-11-31'].forEach((v) => assert.throws(() => logic.prepareSettings({ source: 'jobber', jobberGraphqlVersion: v }, 0), /YYYY-MM-DD/, v));
+  assert.strictEqual(ok('2028-02-29'), '2028-02-29');
   ['test', 'csv'].forEach((source) => assert.doesNotThrow(() => logic.prepareSettings({ source, jobberGraphqlVersion: '' }, 0)));
 });
 check('live digest: root pagination is configured per HTTP node (cursor query, 20-request cap, stop on error) with no mutation', () => {
@@ -727,7 +729,7 @@ check('GraphQL: absent or malformed visit dates do not mean an explicit unschedu
     { id: 'bad', jobStatus: 'Active', visits: { nodes: [{ startAt: '2026-02-30', endAt: null }] } },
     { id: 'missing', jobStatus: 'Active', visits: { nodes: [{}] } },
     { id: 'truncated', jobStatus: 'Active', visits: { nodes: [{ startAt: null, endAt: null }], pageInfo: { hasNextPage: true } } },
-  ] } } });
+  ], pageInfo: { hasNextPage: false, endCursor: null } } } });
   assert.strictEqual(logic.jobsQueue(ds).total, 0);
   assert.match(ds.settings.headsUp.join(' '), /more than 20 visits/);
   assert.match(ds.settings.headsUp.join(' '), /could not be read/);
@@ -792,7 +794,7 @@ check('graphql: errors, missing data, and more pages become Heads-up lines, not 
   const resp = {
     jobs: { errors: [{ message: 'Field "jobStatus" does not exist' }] },
     invoices: { error: 'HTTP 401' },
-    quotes: { data: { quotes: { nodes: [{ id: 'q1', quoteNumber: 1, quoteStatus: 'awaiting_response', createdAt: '2026-01-01T00:00:00-06:00', amounts: { total: 2000 }, client: { name: 'A' } }], pageInfo: { hasNextPage: true } } } },
+    quotes: { data: { quotes: { nodes: [{ id: 'q1', quoteNumber: 1, quoteStatus: 'awaiting_response', createdAt: '2026-01-01T00:00:00-06:00', amounts: { total: 2000 }, client: { name: 'A' } }], pageInfo: { hasNextPage: true, endCursor: 'c1' } } } },
   };
   const d = logic.normalizeJobberGraphql(gqlSettings(), resp);
   const h = d.settings.headsUp.join('\n');
@@ -811,7 +813,7 @@ check('graphql: a single combined response ({data:{jobs,invoices,quotes}}) is ac
   [null, undefined, 5, 'x', []].forEach((g) => assert.doesNotThrow(() => logic.normalizeJobberGraphql(gqlSettings(), g)));
 });
 check('graphql: client name falls back to first + last name; money may be a string or an object; edges are accepted', () => {
-  const d = logic.normalizeJobberGraphql(gqlSettings(), { quotes: { data: { quotes: { edges: [{ node: { id: 'z', quoteNumber: 5, quoteStatus: 'AWAITING_RESPONSE', createdAt: '2026-01-01T00:00:00-06:00', amounts: { total: { amount: '1,500.25' } }, client: { firstName: 'Pat', lastName: 'Sample' } } }] } } } });
+  const d = logic.normalizeJobberGraphql(gqlSettings(), { quotes: { data: { quotes: { edges: [{ node: { id: 'z', quoteNumber: 5, quoteStatus: 'AWAITING_RESPONSE', createdAt: '2026-01-01T00:00:00-06:00', amounts: { total: { amount: '1,500.25' } }, client: { firstName: 'Pat', lastName: 'Sample' } } }], pageInfo: { hasNextPage: false, endCursor: null } } } } });
   assert.strictEqual(d.quotes[0].client, 'Pat Sample');
   assert.strictEqual(d.quotes[0].total, 1500.25);
   assert.strictEqual(d.quotes[0].status, 'awaiting_response');
@@ -845,6 +847,52 @@ check('graphql: reaching the page cap (last page still hasNextPage) gives an inc
   const d = logic.normalizeJobberGraphql(gqlSettings(), { quotes: merged });
   assert.match(d.settings.headsUp.join('\n'), /"quotes" stopped with more pages available \(20 records read, cap 20 requests per root\)\. Counts, totals and ranking are incomplete/);
   assert.strictEqual(d.quotes.length, 20);
+});
+const pageWith = (key, nodes, pageInfo) => ({ json: { data: { [key]: { nodes, pageInfo } } } });
+check('graphql: malformed pageInfo on any page rejects the whole root (no silent partial digest)', () => {
+  const cases = [
+    ['pageInfo {}', {}, /hasNextPage is missing or not a boolean/],
+    ['string hasNextPage', { hasNextPage: 'true', endCursor: 'x' }, /not a boolean/],
+    ['numeric hasNextPage', { hasNextPage: 1, endCursor: 'x' }, /not a boolean/],
+    ['non-string cursor', { hasNextPage: false, endCursor: 5 }, /endCursor is not a string/],
+    ['array pageInfo', [], /missing or not an object/],
+  ];
+  cases.forEach(([label, pi, re]) => {
+    const merged = logic.mergeJobberPages([pageWith('quotes', [qn(1, 1500)], { hasNextPage: true, endCursor: 'c1' }), pageWith('quotes', [qn(2, 2500)], pi)], 'quotes');
+    assert.ok(merged.errors, label);
+    assert.match(merged.errors[0].message, re, label);
+    assert.match(merged.errors[0].message, /Malformed pagination on page 2/, label);
+    const d = logic.normalizeJobberGraphql(gqlSettings(), { quotes: merged });
+    assert.strictEqual(d.supplied.quotes, false, label);
+    assert.strictEqual(d.quotes.length, 0, label);
+    assert.match(d.settings.headsUp.join('\n'), /error for "quotes": Malformed pagination/, label);
+  });
+  // the reviewer's repro: page 1 asks for more, page 2 has pageInfo {}
+  const d = logic.normalizeJobberGraphql(gqlSettings(), { quotes: { data: { quotes: { nodes: [qn(1, 1)], pageInfo: {} } } } });
+  assert.strictEqual(d.supplied.quotes, false);
+  assert.match(d.settings.headsUp.join('\n'), /"quotes" pagination could not be trusted/);
+});
+check('graphql: a nonterminal page without a cursor is a distinct missing-cursor failure', () => {
+  [undefined, null, ''].forEach((c) => {
+    const merged = logic.mergeJobberPages([pageWith('jobs', [], { hasNextPage: true, endCursor: c })], 'jobs');
+    assert.match(merged.errors[0].message, /missing cursor/);
+    assert.doesNotMatch(merged.errors[0].message, /not a boolean/);
+  });
+  const d = logic.normalizeJobberGraphql(gqlSettings(), { jobs: logic.mergeJobberPages([pageWith('jobs', [], { hasNextPage: true })], 'jobs') });
+  assert.match(d.settings.headsUp.join('\n'), /error for "jobs": Malformed pagination on page 1: .*missing cursor/);
+  assert.strictEqual(d.supplied.jobs, false);
+});
+check('graphql: a repeated cursor is detected and fails the root', () => {
+  const merged = logic.mergeJobberPages([pageOf('quotes', [qn(1, 1)], true, 'same'), pageOf('quotes', [qn(2, 1)], true, 'same')].map((j) => ({ json: j })), 'quotes');
+  assert.match(merged.errors[0].message, /Repeated cursor "same" on page 2/);
+  const ok = logic.mergeJobberPages([pageOf('quotes', [qn(1, 1)], true, 'a'), pageOf('quotes', [qn(2, 1)], true, 'b')].map((j) => ({ json: j })), 'quotes');
+  assert.ok(!ok.errors && ok.pagesRead === 2);
+});
+check('graphql: pageInfo problems are caught even when normalize gets an unmerged single response', () => {
+  assert.match(logic.jobberPageInfoProblem(undefined), /missing/);
+  assert.strictEqual(logic.jobberPageInfoProblem({ hasNextPage: false, endCursor: null }), '');
+  assert.strictEqual(logic.jobberPageInfoProblem({ hasNextPage: false }), '');
+  assert.strictEqual(logic.jobberPageInfoProblem({ hasNextPage: true, endCursor: 'c' }), '');
 });
 check('graphql: a page error or an unusable page makes the whole root unusable (skipped with a Heads-up), never partial', () => {
   const err = logic.mergeJobberPages([{ json: pageOf('jobs', [], true, 'a') }, { json: { errors: [{ message: 'Throttled' }] } }], 'jobs');
