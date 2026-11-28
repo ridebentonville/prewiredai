@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Test harness for the Jobber Morning Ops Triage Copilot pack (DRAFT v0.1.0).
+ * Test harness for the Jobber Morning Ops Triage Copilot pack (DRAFT v0.2.0).
  *
  *   node packs/jobber-morning-ops-copilot/mock_jobber_test.cjs
  *
@@ -152,8 +152,10 @@ const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
   });
 });
 
-check('live digest: Config has Jobber paste-here placeholder, and no csv-fallback-only fields', () => {
-  assert.match(W.cfg.jobberGraphqlVersion, /^PASTE_.*_HERE$/);
+check('live digest: Config pins the documented Jobber API version (no placeholder), and no csv-fallback-only fields', () => {
+  assert.strictEqual(W.cfg.jobberGraphqlVersion, '2026-09-25');
+  assert.strictEqual(logic.JOBBER_DEFAULT_API_VERSION, '2026-09-25');
+  assert.ok(!/PASTE_API_VERSION_HERE/.test(W.text) && !/PASTE_API_VERSION_HERE/.test(F.text) && !/PASTE_API_VERSION_HERE/.test(rd('README.md')));
   assert.ok(!Object.keys(W.cfg).some((k) => /token|secret|password|clientId|clientSecret/i.test(k)));
 });
 check('live digest: exactly three Jobber HTTP nodes, all POST to the one fixed GraphQL URL', () => {
@@ -163,8 +165,38 @@ check('live digest: exactly three Jobber HTTP nodes, all POST to the one fixed G
     assert.strictEqual(n.parameters.method, 'POST', n.name);
     assert.strictEqual(n.parameters.url, 'https://api.getjobber.com/api/graphql');
     assert.strictEqual(n.credentials.oAuth2Api.id, 'PLACEHOLDER_JOBBER');
-    assert.ok(n.parameters.headerParameters.parameters.some((h) => h.name === 'X-JOBBER-GRAPHQL-VERSION'));
+    const hv = n.parameters.headerParameters.parameters.find((h) => h.name === 'X-JOBBER-GRAPHQL-VERSION');
+    assert.ok(hv && /jobberGraphqlVersion/.test(hv.value) && !/PASTE/.test(hv.value), n.name);
+    assert.strictEqual(n.parameters.sendHeaders, true);
   });
+});
+check('live digest: version guard rejects blank / non-date versions on the live branch only', () => {
+  const ok = (v) => logic.prepareSettings({ source: 'jobber', jobberGraphqlVersion: v }, 0).jobberGraphqlVersion;
+  assert.strictEqual(ok('2026-09-25'), '2026-09-25');
+  assert.strictEqual(ok(' 2026-09-25 '), '2026-09-25');
+  ['', '   ', undefined, 'PASTE_API_VERSION_HERE', '2026-9-25', '20260925', '2026-13-01', '2026-00-10', '2026-09-32', 'v2026-09-25'].forEach((v) => {
+    assert.throws(() => logic.prepareSettings({ source: 'jobber', jobberGraphqlVersion: v }, 0), /jobberGraphqlVersion must be an active Jobber API version date in YYYY-MM-DD/, String(v));
+  });
+  ['test', 'csv'].forEach((source) => assert.doesNotThrow(() => logic.prepareSettings({ source, jobberGraphqlVersion: '' }, 0)));
+});
+check('live digest: root pagination is configured per HTTP node (cursor query, 20-request cap, stop on error) with no mutation', () => {
+  const http = W.nodes.filter((n) => n.type === 'n8n-nodes-base.httpRequest');
+  const keys = { 'Jobber: Jobs query': 'jobs', 'Jobber: Invoices query': 'invoices', 'Jobber: Quotes query': 'quotes' };
+  http.forEach((n) => {
+    const key = keys[n.name];
+    const pg = n.parameters.options.pagination.pagination;
+    assert.strictEqual(pg.paginationMode, 'updateAParameterInEachRequest');
+    assert.strictEqual(pg.maxRequests, 20);
+    assert.strictEqual(pg.limitPagesFetched, true);
+    assert.strictEqual(pg.paginationCompleteWhen, 'other');
+    assert.ok(pg.completeExpression.includes('errors?.length') && pg.completeExpression.includes(key + '?.pageInfo?.hasNextPage') && pg.completeExpression.includes('endCursor'));
+    const v = pg.parameters.parameters[0];
+    assert.deepStrictEqual([v.type, v.name], ['body', 'query']);
+    assert.ok(v.value.includes('after: ') && v.value.includes('?.pageInfo?.endCursor') && !/mutation/i.test(v.value));
+    assert.strictEqual(n.onError, 'continueRegularOutput');
+  });
+  assert.ok(!http[0].executeOnce && http[1].executeOnce === true && http[2].executeOnce === true);
+  assert.ok(W.by['Jobber: Jobs query'].parameters.jsonBody.includes('visits(first: 20) { nodes { id startAt endAt } pageInfo { hasNextPage endCursor } }'));
 });
 check('live digest: every Jobber request body is one GraphQL query with no mutation or subscription', () => {
   W.nodes.filter((n) => n.type === 'n8n-nodes-base.httpRequest').forEach((n) => {
@@ -219,7 +251,7 @@ check('settings: unknown source falls back to test; test forces testMode; jobber
   assert.strictEqual(logic.prepareSettings({ source: 'live' }, 0).source, 'test');
   assert.ok(logic.prepareSettings({ source: 'live' }, 0).headsUp.length >= 1);
   assert.strictEqual(logic.prepareSettings({ source: 'test', testMode: false }, 0).testMode, true);
-  assert.strictEqual(logic.prepareSettings({ source: ' Jobber ', testMode: 'false' }, 0).testMode, false);
+  assert.strictEqual(logic.prepareSettings({ source: ' Jobber ', jobberGraphqlVersion: '2026-09-25', testMode: 'false' }, 0).testMode, false);
   assert.strictEqual(logic.prepareSettings({ source: 'csv' }, 0).testMode, true);
 });
 check('settings: thresholds default, accept overrides, and reject negatives with a note', () => {
@@ -459,7 +491,7 @@ check('dates: "today" is the shop-local day, not the UTC day', () => {
 // ---------------------------------------------------------------- fixtures through the shared module
 const REF = rd('fixtures/reference_time.txt').trim();
 const SHOP = 'Bluestem Home Services (fictional sample)';
-const csvSettings = (over) => logic.prepareSettings(Object.assign({ source: 'csv', businessName: SHOP, asOfOverride: REF, ownerEmail: 'owner@bluestem.test', ownerSlackChannel: 'C0123456789', quoteStalledDays: 14, delivery: 'both' }, over || {}), 0);
+const csvSettings = (over) => logic.prepareSettings(Object.assign({ source: 'csv', jobberGraphqlVersion: '2026-09-25', businessName: SHOP, asOfOverride: REF, ownerEmail: 'owner@bluestem.test', ownerSlackChannel: 'C0123456789', quoteStalledDays: 14, delivery: 'both' }, over || {}), 0);
 const sampleFiles = () => ['jobs', 'invoices', 'quotes'].map((k) => ({ name: 'sample-jobber-export-' + k + '.csv', text: rd('fixtures/sample-jobber-export-' + k + '.csv') }));
 const ids = (a) => a.map((i) => i.id);
 const csvData = (over) => logic.runTriage(logic.datasetFromCsvFiles(csvSettings(over), sampleFiles()));
@@ -697,7 +729,7 @@ check('GraphQL: absent or malformed visit dates do not mean an explicit unschedu
     { id: 'truncated', jobStatus: 'Active', visits: { nodes: [{ startAt: null, endAt: null }], pageInfo: { hasNextPage: true } } },
   ] } } });
   assert.strictEqual(logic.jobsQueue(ds).total, 0);
-  assert.match(ds.settings.headsUp.join(' '), /additional visit pages/);
+  assert.match(ds.settings.headsUp.join(' '), /more than 20 visits/);
   assert.match(ds.settings.headsUp.join(' '), /could not be read/);
 });
 check('Delivery: malformed recipient lists and Slack names are blocked and Slack commands are escaped', () => {
@@ -754,7 +786,7 @@ check('graphql: the quote queue matches the CSV result when both sources provide
   assert.strictEqual(G.quoteQueue.total, CSV.quoteQueue.total);
 });
 check('graphql: always carries the unverified-mapping Heads-up', () => {
-  assert.ok(G.settings.headsUp.some((h) => /unverified first draft/.test(h) && /CSV export path is the recommended way to start/.test(h)));
+  assert.ok(G.settings.headsUp.some((h) => /needs a read-only account test/.test(h) && /never replaced by an invoice total/.test(h) && /CSV export path is the recommended way to start/.test(h)));
 });
 check('graphql: errors, missing data, and more pages become Heads-up lines, not crashes', () => {
   const resp = {
@@ -766,7 +798,7 @@ check('graphql: errors, missing data, and more pages become Heads-up lines, not 
   const h = d.settings.headsUp.join('\n');
   assert.match(h, /error for "jobs": Field "jobStatus" does not exist/);
   assert.match(h, /"invoices" read returned no usable data/);
-  assert.match(h, /"quotes" has more pages/);
+  assert.match(h, /"quotes" stopped with more pages available \(1 records read, cap 20 requests per root\)/);
   assert.deepStrictEqual(d.supplied, { jobs: false, invoices: false, quotes: true });
   const t = logic.runTriage(d);
   assert.strictEqual(t.jobsQueue.computed, false);
@@ -783,6 +815,62 @@ check('graphql: client name falls back to first + last name; money may be a stri
   assert.strictEqual(d.quotes[0].client, 'Pat Sample');
   assert.strictEqual(d.quotes[0].total, 1500.25);
   assert.strictEqual(d.quotes[0].status, 'awaiting_response');
+});
+check('graphql: fixture is query-shaped (visit ids, terminal nested pageInfo, string display numbers)', () => {
+  GQL.jobs.data.jobs.nodes.forEach((j) => {
+    assert.ok(j.visits.nodes.every((v) => typeof v.id === 'string' && v.id), 'job ' + j.id + ' visit ids');
+    assert.deepStrictEqual(j.visits.pageInfo, { hasNextPage: false, endCursor: null });
+  });
+  GQL.invoices.data.invoices.nodes.forEach((x) => assert.strictEqual(typeof x.invoiceNumber, 'string'));
+  GQL.quotes.data.quotes.nodes.forEach((x) => assert.strictEqual(typeof x.quoteNumber, 'string'));
+});
+const pageOf = (key, nodes, hasNextPage, endCursor) => ({ data: { [key]: { nodes, pageInfo: { hasNextPage, endCursor: endCursor || null } } } });
+const qn = (n, total) => ({ id: 'q' + n, quoteNumber: String(n), quoteStatus: 'awaiting_response', sentAt: '2026-01-01T09:00:00-06:00', amounts: { total }, client: { name: 'Client ' + n } });
+check('graphql: multi-page merge concatenates pages, keeps the last pageInfo, and de-duplicates repeated IDs', () => {
+  const merged = logic.mergeJobberPages([
+    { json: pageOf('quotes', [qn(1, 1500), qn(2, 2500)], true, 'c1') },
+    { json: pageOf('quotes', [qn(2, 2500), qn(3, 4000)], false, 'c2') },
+  ], 'quotes');
+  assert.strictEqual(merged.data.quotes.nodes.length, 4);
+  assert.deepStrictEqual(merged.data.quotes.pageInfo, { hasNextPage: false, endCursor: 'c2' });
+  const d = logic.normalizeJobberGraphql(gqlSettings(), { quotes: merged });
+  assert.deepStrictEqual(d.quotes.map((x) => x.id), ['1', '2', '3']);
+  assert.ok(!/more pages available/.test(d.settings.headsUp.join('\n')));
+  assert.strictEqual(d.supplied.quotes, true);
+});
+check('graphql: reaching the page cap (last page still hasNextPage) gives an incomplete-data Heads-up', () => {
+  const pages = Array.from({ length: 20 }, (_, i) => ({ json: pageOf('quotes', [qn(i, 2000)], true, 'c' + i) }));
+  const merged = logic.mergeJobberPages(pages, 'quotes');
+  assert.strictEqual(merged.pagesRead, 20);
+  const d = logic.normalizeJobberGraphql(gqlSettings(), { quotes: merged });
+  assert.match(d.settings.headsUp.join('\n'), /"quotes" stopped with more pages available \(20 records read, cap 20 requests per root\)\. Counts, totals and ranking are incomplete/);
+  assert.strictEqual(d.quotes.length, 20);
+});
+check('graphql: a page error or an unusable page makes the whole root unusable (skipped with a Heads-up), never partial', () => {
+  const err = logic.mergeJobberPages([{ json: pageOf('jobs', [], true, 'a') }, { json: { errors: [{ message: 'Throttled' }] } }], 'jobs');
+  assert.strictEqual(err.errors[0].message, 'Throttled');
+  const bad = logic.mergeJobberPages([{ json: pageOf('jobs', [], true, 'a') }, { json: { error: { message: 'HTTP 502' } } }], 'jobs');
+  assert.match(bad.errors[0].message, /Expected a Jobber connection page.*HTTP 502/);
+  assert.match(logic.mergeJobberPages([], 'jobs').errors[0].message, /No Jobber pages/);
+  assert.match(logic.mergeJobberPages([{ json: { data: { jobs: { nodes: [] } } } }], 'jobs').errors[0].message, /nodes and pageInfo/);
+  const d = logic.normalizeJobberGraphql(gqlSettings(), { jobs: err, invoices: bad });
+  const h = d.settings.headsUp.join('\n');
+  assert.match(h, /error for "jobs": Throttled/);
+  assert.match(h, /error for "invoices": Expected a Jobber connection page/);
+  assert.deepStrictEqual(d.supplied, { jobs: false, invoices: false, quotes: false });
+});
+check('graphql: jobs with more than 20 visits (nested hasNextPage) suppress visit-derived dates, counts and flags, with a Heads-up', () => {
+  const visits = (hasNextPage) => ({ nodes: [{ id: 'v1', startAt: null, endAt: null }, { id: 'v2', startAt: '2026-03-02T08:00:00-06:00', endAt: '2026-03-02T10:00:00-06:00' }], pageInfo: { hasNextPage, endCursor: 'vc' } });
+  const mk = (id, hasNextPage) => ({ id, jobNumber: id === 'jt' ? 7001 : 7002, title: 'x', jobStatus: 'active', createdAt: '2026-02-01T09:00:00-06:00', total: 100, client: { name: 'C' }, visits: visits(hasNextPage) });
+  const d = logic.normalizeJobberGraphql(gqlSettings(), { jobs: pageOf('jobs', [mk('jt', true), mk('jc', false)], false) });
+  const t = d.jobs.find((j) => j.id === '7001');
+  const c = d.jobs.find((j) => j.id === '7002');
+  assert.deepStrictEqual([t.startAt, t.endAt, t.visitCount, t.unscheduledVisits, t.startKnown], ['', '', null, null, false]);
+  assert.deepStrictEqual([c.visitCount, c.unscheduledVisits, c.startKnown], [2, 1, true]);
+  assert.ok(c.startAt && c.endAt);
+  assert.match(d.settings.headsUp.join('\n'), /1 Jobber jobs have more than 20 visits, so visit dates and counts are suppressed/);
+  const q = logic.runTriage(d).jobsQueue;
+  assert.ok(!ids(q.items).includes('7001'), 'truncated job is not flagged unscheduled');
 });
 check('graphql: queries are read-only documents', () => {
   Object.values(logic.JOBBER_QUERIES).forEach((q) => { assert.match(q, /^query /); assert.ok(!/mutation/i.test(q)); });
@@ -969,7 +1057,8 @@ async function runNode(w, name, { input, named, buffers }) {
   const $input = { first: () => items[0], all: () => items };
   const $ = (n) => {
     if (!named || !(n in named)) throw new Error('node ' + n + ' not available');
-    return { first: () => ({ json: named[n] }), all: () => [{ json: named[n] }] };
+    const pages = Array.isArray(named[n]) ? named[n] : [named[n]]; // an array = one item per HTTP page
+    return { first: () => ({ json: pages[0] }), all: () => pages.map((json) => ({ json })) };
   };
   const ctx = { helpers: { getBinaryDataBuffer: async (i, key) => buffers[i][key] || buffers[i] } };
   return fn.call(ctx, $input, $);
@@ -1021,19 +1110,35 @@ const first = async (w, name, o) => (await runNode(w, name, o))[0].json;
   });
   await checkAsync('live digest: Normalize Jobber runs on mocked GraphQL responses and the digest matches the shared module', async () => {
     const prep = await first(W, 'Prepare Settings', { input: cfgFor(W, { source: 'jobber', asOfOverride: REF }) });
-    const named = { 'Prepare Settings': prep, 'Jobber: Jobs query': GQL.jobs, 'Jobber: Invoices query': GQL.invoices, 'Jobber: Quotes query': GQL.quotes };
+    const named = { 'Prepare Settings': prep, 'Jobber: Jobs query': [GQL.jobs], 'Jobber: Invoices query': [GQL.invoices], 'Jobber: Quotes query': [GQL.quotes] };
     const ds = await first(W, 'Normalize Jobber', { input: prep, named });
     const t = await mainTail(ds);
     assert.deepStrictEqual(ids(t.data.quoteQueue.items), ['3001', '3002', '3009', '3004']);
     assert.match(t.msg.text, /source: jobber/);
-    assert.match(t.msg.text, /unverified first draft/);
+    assert.match(t.msg.text, /needs a read-only account test/);
+  });
+  await checkAsync('live digest: Normalize Jobber merges multi-page HTTP items from the workflow Code node', async () => {
+    const prep = await first(W, 'Prepare Settings', { input: cfgFor(W, { source: 'jobber', asOfOverride: REF }) });
+    const jobsNodes = GQL.jobs.data.jobs.nodes;
+    const p1 = { data: { jobs: { nodes: jobsNodes.slice(0, 7), pageInfo: { hasNextPage: true, endCursor: 'c1' } } } };
+    const p2 = { data: { jobs: { nodes: jobsNodes.slice(7), pageInfo: { hasNextPage: false, endCursor: null } } } };
+    const named = { 'Prepare Settings': prep, 'Jobber: Jobs query': [p1, p2], 'Jobber: Invoices query': [GQL.invoices], 'Jobber: Quotes query': [GQL.quotes] };
+    const ds = await first(W, 'Normalize Jobber', { input: prep, named });
+    assert.strictEqual(ds.jobs.length, 14);
+    assert.ok(!/more pages available/.test(ds.settings.headsUp.join('\n')));
+  });
+  await checkAsync('live digest: Prepare Settings rejects source=jobber with a blank or non-date version before any request', async () => {
+    await assert.rejects(first(W, 'Prepare Settings', { input: cfgFor(W, { source: 'jobber', jobberGraphqlVersion: 'PASTE_API_VERSION_HERE' }) }), /YYYY-MM-DD/);
+    await assert.rejects(first(W, 'Prepare Settings', { input: cfgFor(W, { source: 'jobber', jobberGraphqlVersion: '' }) }), /YYYY-MM-DD/);
+    const okp = await first(W, 'Prepare Settings', { input: cfgFor(W, { source: 'test', jobberGraphqlVersion: '' }) });
+    assert.strictEqual(okp.settings.source, 'test');
   });
   await checkAsync('live digest: a failed Jobber call (HTTP error output) becomes a Heads-up, not a crash', async () => {
     const prep = await first(W, 'Prepare Settings', { input: cfgFor(W, { source: 'jobber', asOfOverride: REF }) });
     const named = { 'Prepare Settings': prep, 'Jobber: Jobs query': { error: { message: '401' } }, 'Jobber: Invoices query': { error: { message: '401' } }, 'Jobber: Quotes query': { error: { message: '401' } } };
     const ds = await first(W, 'Normalize Jobber', { input: prep, named });
     const t = await mainTail(ds);
-    assert.match(t.msg.text, /read returned no usable data/);
+    assert.match(t.msg.text, /Expected a Jobber connection page.*request failed: 401/);
     assert.ok(!BAD_OUTPUT.test(t.msg.text));
   });
 

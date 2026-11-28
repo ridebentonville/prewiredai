@@ -1,8 +1,8 @@
-# Jobber Morning Ops Triage Copilot (DRAFT v0.1.0)
+# Jobber Morning Ops Triage Copilot (DRAFT v0.2.0)
 
 One short weekday-morning digest for the owner or office manager of a lawn, landscaping, cleaning, pest, handyman, pressure washing, HVAC, plumbing, or electrical shop that runs on Jobber. It pulls three queues you would otherwise hunt for across separate reports into one message: jobs that are unscheduled, late, or need action; finished jobs that still need an invoice, plus past-due invoices; and high-value quotes still waiting on an answer after the shop's configured follow-up cutoff.
 
-**Status: draft. It has not been tested against a live Jobber account (or a live Gmail or Slack account).** Everything in this folder was checked against made-up sample data only. Nothing is for sale yet.
+**Status: draft v0.2.0. It has not been tested against a live Jobber account (or a live Gmail or Slack account).** Everything in this folder was checked against made-up sample data only. v0.2.0 applies a public-docs GraphQL audit (pinned API version, root pagination, visit-truncation handling) and adds a live read-only pilot kit; nothing in it has been run against Jobber. Nothing is for sale yet.
 
 **This is a different pack from Jobber Connector.** Jobber Connector (a separate pack in this catalog) drafts customer follow-ups for you to approve. This pack drafts nothing for customers. It is a read-only morning digest for you.
 
@@ -34,7 +34,7 @@ Owners and office managers who schedule and invoice in Jobber and want one morni
 2. Leave **source** on `test` and click Execute workflow on **Manual Test Run**. Compare the digest output to `sample_morning_digest.md`. The destination placeholders block sending.
 3. Export your own Jobs, Invoices, and Quotes reports from Jobber as CSV (see below), drop them in `csvFolder`, set **source** to `csv`, set the quote cutoff if you are testing Quotes, and run again. Still [TEST].
 4. Spot-check the numbers by hand against Jobber.
-5. Only after that, consider the live path and go-live (see "Hard stop").
+5. Only after that, consider the live path and go-live (see "Hard stop"). For the live path follow `SETUP-live-readonly-pilot.md` and record the result in `PILOT-REPORT-TEMPLATE.md`. For the recommended CSV route start with `CSV-first-quickstart.md`.
 
 ## Config table
 
@@ -49,7 +49,7 @@ All settings live in the **Config** node.
 | `delivery` | `email` | `email`, `slack`, `both`, or `none`. Owner only. |
 | `ownerEmail` | owner@example.com | Your address. The placeholder is blocked from sending. |
 | `ownerSlackChannel` | blank | The ID of your private Slack channel. Slack delivery is skipped until an ID is set. |
-| `jobberGraphqlVersion` | PASTE_API_VERSION_HERE | Live workflow only. Value for the `X-JOBBER-GRAPHQL-VERSION` header. Paste-here placeholder. |
+| `jobberGraphqlVersion` | 2026-09-25 | Live workflow only. Value for the `X-JOBBER-GRAPHQL-VERSION` header. 2026-09-25 is the newest version listed under Active Versions on Jobber's public changelog as of 2026-11-27; confirm it is still active before a live run. With `source` = `jobber` the workflow rejects any value that is not `YYYY-MM-DD` before sending a request (blank and the old placeholder are rejected). Other sources ignore it. |
 | `csvFolder` | /home/node/.n8n-files/jobber-exports | Folder holding your CSV exports (csv source). File names do not matter. n8n only reads files inside its allowed folder. |
 | `asOfOverride` | blank | Optional ISO time to run an older export as if it were that moment. Blank means now. |
 | `pastDueMinDays` | 1 | An invoice is listed when today is at least this many days after its due date. Due today is excluded. Values below one day use a one-day minimum. |
@@ -75,13 +75,13 @@ Jobber's Insights reports are on all plans (some columns need a higher plan) and
 
 | Report | Needed | Accepted headers (examples) |
 | --- | --- | --- |
-| Jobs | Job # | `Job #`, `Job Number`, `Job No`, `Job ID` |
+| Jobs | Job number, status field, title, dates, total, client name, visit fields, null visit dates, root cursor pattern | Root and nested connection argument signatures, nested visit paging (a job with more than 20 visits), job enum values |
 | Jobs | Status | `Status`, `Job Status` |
-| Invoices | Invoice # | `Invoice #`, `Invoice Number`, `Invoice No` |
+| Invoices | Invoice number, status field, issued and due date fields, `amounts` parent object, client name, `voided` status | Invoice enum values, `amounts.total` and `amounts.invoiceBalance` (unverified leaves), due-date offset behavior |
 | Invoices | Due date | `Due date`, `Due`, `Due On` |
 | Invoices | Status | `Status`, `Invoice Status` |
 | Invoices | Balance | `Balance ($)`, `Balance`, `Balance Due`, `Outstanding`, `Amount Due` |
-| Quotes | Quote # | `Quote #`, `Quote Number`, `Quote No` |
+| Quotes | Quote number, status field, `sentAt`, title, `amounts` parent object, client name | Quote enum values, `amounts.total` (unverified leaf), root argument support |
 | Quotes | Status | `Status`, `Quote Status` |
 | Quotes | Total | `Total ($)`, `Total`, `Quote Total`, `Amount` |
 | Quotes | Send date | `Sent date`, `Sent`, `Date Sent` |
@@ -110,13 +110,17 @@ An upload that arrives by email or webhook is always treated as `csv` and still 
 
 ## Live path: Jobber GraphQL + OAuth 2.0 (read-only, UNVERIFIED)
 
-`workflow.n8n.json` can read live with `source` = `jobber`. It makes three GraphQL **queries** (jobs with visits, invoices, quotes), first page only (up to 50 per connection), to `https://api.getjobber.com/api/graphql` with an n8n OAuth2 (authorization code) credential and the `X-JOBBER-GRAPHQL-VERSION` header. n8n handles the OAuth token; the workflow never writes to Jobber. Jobber's docs describe the endpoint, OAuth 2.0 (authorization code), the required headers, and that an unscheduled visit has both `startAt` and `endAt` null. A Draft app can connect to up to 5 paying Jobber accounts until Jobber approves it, so a one-shop pilot can stay in Draft, and a product for many shops needs App Review. Whether a Core-tier account can authorize a Draft app is not confirmed in Jobber's docs.
+`workflow.n8n.json` uses read-only GraphQL POST requests with JSON (queries only, never a mutation) to `https://api.getjobber.com/api/graphql` with an n8n OAuth2 (authorization code) credential and the `X-JOBBER-GRAPHQL-VERSION` header (default `2026-09-25`). Root reads (jobs, invoices, quotes) request 50 at a time and follow `pageInfo.endCursor` while `hasNextPage` is true, with a safety cap of **20 requests per root**; the pages are merged before normalization, and records are de-duplicated by ID. If the cap is reached, or a page returns an error, the digest says so in a Heads-up (a failed page makes that whole root unusable rather than silently partial). Nested visits are limited to the first 20 per job; the query now also selects each job's visit `pageInfo`, and for any job with more visits the visit-derived dates, counts and flags are suppressed (with a Heads-up) because a partial set could report the wrong age or lateness. Full nested visit paging is **deferred** to the live read-only test. n8n handles the OAuth token; the workflow never writes to Jobber. Jobber's docs describe the endpoint, OAuth 2.0 (authorization code), the required headers, and that an unscheduled visit has both `startAt` and `endAt` null. A Draft app can connect to up to five paying accounts until Jobber approves it. Whether a Core-tier account can authorize a Draft app is not confirmed in Jobber's docs.
 
-**Schema status.** The original implementation received HTTP 403 from the Developer Center. The review could read the [public Developer Center overview](https://developer.getjobber.com/docs/) and cross-check core object fields, including `Quote.sentAt`, which represents when the quote was last sent. The complete queries remain **unverified against a live account and a selected API version**.
+**Read-only credential setup.** In Jobber Developer Center, confirm and select the minimum read permissions needed for Jobs, Invoices, Quotes and linked Clients, and confirm whether Visits needs separate read access **[TBD in Developer Center]**. Request no write permissions. Bind the same n8n generic OAuth2 authorization-code credential (PLACEHOLDER_JOBBER) to all three HTTP nodes, using `https://api.getjobber.com/api/oauth/authorize` and `https://api.getjobber.com/api/oauth/token`. Access tokens expire after 60 minutes by default; verify refresh with the real n8n credential and that a rotated refresh token, if rotation is enabled, is persisted **[TBD live]**. Step by step: `SETUP-live-readonly-pilot.md`.
+
+**Before using the digest.** In a dedicated manual read-only pilot, set `delivery` to `none` (or owner-only) and keep `testMode` enabled. Confirm the effective API version in the response, the amount fields and what they mean, the returned status values, and cursor behavior. Check multi-page results against Jobber, including a job with more than 20 visits. Keep the CSV path for operating decisions until the live results have been checked. Rate limits to respect (from Jobber's public docs): 2,500 requests per 5 minutes per app/account, plus a query-cost bucket (the docs' example shows 10,000 points restoring at 500 points per second).
+
+**Schema status.** The original implementation received HTTP 403 from the Developer Center. The v0.1.0 audit could read the [public Developer Center overview](https://developer.getjobber.com/docs/) and cross-check core object fields, including `Quote.sentAt`, which represents when the quote was last sent. The complete queries remain **unverified against a live account and the selected API version**. In particular the **amount leaf fields are not verified**: the invoice query selects `amounts { total invoiceBalance }` and the quote query `amounts { total }`, but the public docs only establish the `amounts` parent objects. If Jobber rejects an amount selection, the affected root is skipped with a Heads-up; remove or replace only a leaf that you have confirmed in Jobber's own schema, **never guess a field name**, and **never substitute the invoice total for the outstanding balance**. A missing balance leaves open invoices out of the age/balance queue with a Heads-up rather than inventing a number. **Status values** (job, invoice, quote enums) are also unconfirmed except that the changelog establishes invoice `voided` (already handled); compare the values a live run returns against the queue rules, especially Requires Invoicing, which uses an exact status match. No server-side filters are used; triage is client-side.
 
 | Area | Reviewed against public docs | Still to validate |
 | --- | --- | --- |
-| Connection | GraphQL POST endpoint, authorization code, required version header, Draft account limit | Selected API version, required scopes, refresh behavior, and Core-tier Draft consent |
+| Connection | GraphQL POST endpoint, authorization code, required version header (active version 2026-09-25), token lifetime, refresh and rotation contract, Draft account limit | Version response in a live call, permission labels, n8n refresh and rotation behavior, and Core-tier Draft consent |
 | Jobs | Job number, status field, title, dates, total, client name, visit fields, null visit dates | Root and nested connection arguments and response shape, job enum values |
 | Invoices | Invoice number, status field, issued and due date fields, amounts object, client name | Invoice enum values, `amounts.total` and `amounts.invoiceBalance`, due-date offset behavior |
 | Quotes | Quote number, status field, `sentAt`, title, amounts object, client name | Quote enum values, `amounts.total`, root connection and paging |
@@ -158,10 +162,13 @@ Recommended draft: a fixed install at $799, with an optional $149/month retainer
 | `jobber_logic.cjs` | The logic behind the Code nodes in both workflows (CSV mapper, dates, GraphQL normalizer, the three queues, the digest). |
 | `build_lib.cjs`, `build_workflow.cjs`, `build_csv_fallback_workflow.cjs` | Rebuild the two workflow files from the logic and the fixtures. |
 | `fixtures/sample-jobber-export-jobs.csv`, `-invoices.csv`, `-quotes.csv` | A fictional lawn, HVAC, and plumbing shop ("Bluestem Home Services") with Jobber-style headers. 32 rows across the three reports. |
-| `fixtures/sample-jobber-graphql.json` | A mock of three GraphQL responses covering the same cases (fictional; field names unverified). |
+| `fixtures/sample-jobber-graphql.json` | A fictional mock with query-shaped visit IDs, nested visit pagination metadata and string invoice/quote numbers. Amount selections remain provisional (unverified). Intentional missing-total and date-only inputs exercise normalization. |
 | `fixtures/reference_time.txt` | The fixed shop-local "now" for the samples (Tue 2026-03-10, 7:00 AM Central). |
 | `sample_morning_digest.md` | The [TEST] digest the CSV-Fallback workflow produces from the samples. Regenerated by the test. |
 | `mock_jobber_test.cjs` | Test harness. Needs Node 18+. No network. |
+| `SETUP-live-readonly-pilot.md` | Step-by-step first live read-only pilot (Developer Center draft app, n8n credential, first-run checklist). No credentials included. |
+| `CSV-first-quickstart.md` | The recommended buyer path: export Jobs, Invoices and Quotes reports, upload, read the digest. |
+| `PILOT-REPORT-TEMPLATE.md` | One page for recording the results of the first read-only run. |
 | `CHANGELOG.md` | Version history. |
 
 ## Checking the pack
@@ -172,7 +179,7 @@ node packs/jobber-morning-ops-copilot/build_csv_fallback_workflow.cjs  # only af
 node packs/jobber-morning-ops-copilot/mock_jobber_test.cjs
 ```
 
-The test checks that both workflows are inactive and read-only, that every schedule, webhook, and email trigger is disabled, that nothing can message a customer, that every Jobber request is a single GraphQL query with no mutation, that recipients come only from Config, and that no secrets are present. It covers the CSV mapper (header aliases, malformed, empty, header-only, and missing-column files), dates, time zones, invalid calendar dates and the daylight-saving policy, past-due and stalled-quote boundaries, GraphQL normalization (including null `startAt` visits), digest wording and [TEST] labeling, and runs the Code nodes pulled out of each workflow JSON end to end. It rewrites `sample_morning_digest.md` and exits 0 only if everything passes.
+The test checks the pinned version and the live-branch version guard, root pagination settings (20-request cap), multi-page merge, truncation and error Heads-ups, visit truncation, that both workflows are inactive and read-only, that every schedule, webhook, and email trigger is disabled, that nothing can message a customer, that every Jobber request is a single GraphQL query with no mutation, that recipients come only from Config, and that no secrets are present. It covers the CSV mapper (header aliases, malformed, empty, header-only, and missing-column files), dates, time zones, invalid calendar dates and the daylight-saving policy, past-due and stalled-quote boundaries, GraphQL normalization (including null `startAt` visits), digest wording and [TEST] labeling, and runs the Code nodes pulled out of each workflow JSON end to end. It rewrites `sample_morning_digest.md` and exits 0 only if everything passes.
 
 ## License and credit
 

@@ -33,7 +33,7 @@ function builder(prefix, builtBy) {
     return name;
   };
   const codeFor = (parts, body) => {
-    const header = `// Generated from jobber_logic.cjs by ${builtBy}. Edit the module, not this node.\n// DRAFT v0.1.0. No network calls and nothing is sent from this node.\n`;
+    const header = `// Generated from jobber_logic.cjs by ${builtBy}. Edit the module, not this node.\n// DRAFT v0.2.0. No network calls and nothing is sent from this node.\n`;
     return header + parts.map((p) => SECTIONS[p]).join('\n') + '\n' + body.trim() + '\n';
   };
   const code = (name, position, parts, body) =>

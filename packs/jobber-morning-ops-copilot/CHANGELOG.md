@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.2.0 (draft), 2026-11-28 (America/Chicago)
+
+"Audit fixes + live read-only pilot kit". Applies the 2026-11-27 Codex audit of the pack against Jobber's public developer docs. Still NOT tested against a live Jobber account; nothing deployed; both workflows still import inactive with testMode on, fictional sample data and PLACEHOLDER_* credentials. Still zero write-back (queries only).
+
+Audit findings and status (fixed / mitigated / deferred-to-live-test):
+
+- **JG-01 (P0) version header placeholder: fixed.** `jobberGraphqlVersion` now defaults to `2026-09-25` (newest Active Version on Jobber's public changelog as of 2026-11-27) in Config, the generator and all three HTTP node headers. `prepareSettings` rejects blank or non-`YYYY-MM-DD` values when `source` = `jobber` (live branch only). Whether the version is still active remains a manual check; the effective version is verified in the pilot from the response.
+- **JG-02 (P1) amount leaf fields unverified: mitigated, verification deferred-to-live-test.** Selections unchanged (no guessed schema). The normalizer Heads-up and README/setup docs state the gap, say a rejected leaf must be omitted (never guessed) and that invoice total must never stand in for outstanding balance.
+- **JG-03 (P1) first page only: fixed.** HTTP nodes paginate by cursor (`after: endCursor`) while `hasNextPage` is true, capped at 20 requests per root, stopping on errors; pages are merged (`mergeJobberPages`) before normalization; a Heads-up appears if the cap is reached, and a page error makes that root unusable rather than partial. Exact n8n pagination behavior and root argument support are deferred-to-live-test.
+- **JG-04 (P1) nested visit truncation: mitigated.** The jobs query now selects `visits { pageInfo { hasNextPage endCursor } }`; for jobs with more visits, visit-derived dates, counts and flags are suppressed with a Heads-up. Full nested visit paging is deferred-to-live-test.
+- **JG-05 (P1) status maps and filters: deferred-to-live-test.** No map or filter edits (values unverifiable from public docs except invoice `voided`, already handled); README and pilot checklist add a status-value verification step.
+- **JG-06 (P1) OAuth scopes and refresh: mitigated (docs), deferred-to-live-test.** New setup doc covers minimum read-only scopes (labels/slugs marked [TBD] in Developer Center), the n8n OAuth2 credential, refresh and rotation checks.
+- **JG-07 (P2) mock fixture gaps: fixed.** Fictional visit IDs, terminal nested `pageInfo`, invoice and quote numbers as JSON strings. A null job total and date-only due dates stay as intentional normalization cases; amount leaf names stay provisional.
+
+Other changes:
+
+- New docs: `SETUP-live-readonly-pilot.md`, `CSV-first-quickstart.md`, `PILOT-REPORT-TEMPLATE.md`. README updated (config table, live path, schema status, files).
+- Both workflow JSON files regenerated from the generators (`build_workflow.cjs`, `build_csv_fallback_workflow.cjs`, `build_lib.cjs`); sticky notes updated. Node counts unchanged (21 + 7 and 18 + 6).
+- `mock_jobber_test.cjs` extended (version guard, pagination config, multi-page merge, page cap and page errors, visit truncation, fixture shape).
+- The site catalog entry (`src/templates.ts`) was not touched and still says v0.1.0.
+
 ## v0.1.0 (draft)
 
 - First draft of the Jobber Morning Ops Triage Copilot: a read-only weekday-morning digest for the owner that unifies (1) Unscheduled / Late / Action Required jobs, (2) Requires Invoicing jobs and past-due invoices, and (3) high-value quotes still awaiting a response after Jobber's native follow-ups, ranked by dollar value for a human call. This is a different pack from Jobber Connector, which drafts customer follow-ups.

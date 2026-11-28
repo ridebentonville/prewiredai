@@ -1,5 +1,5 @@
 /**
- * Jobber Morning Ops Triage Copilot: shared logic (DRAFT v0.1.0).
+ * Jobber Morning Ops Triage Copilot: shared logic (DRAFT v0.2.0).
  *
  * Single source of truth for the Code nodes in workflow.n8n.json and jobber-csv-fallback-triage.json.
  * build_workflow.cjs and build_csv_fallback_workflow.cjs copy the `@@SECTION` blocks below into the
@@ -172,6 +172,11 @@ function prepareSettings(cfg, nowMs) {
     asOf: new Date(asOfMs).toISOString(),
     headsUp: notes,
   };
+  // Live branch only: Jobber requires an ACTIVE API version in X-JOBBER-GRAPHQL-VERSION on every request.
+  // This guard only checks the date shape; whether the version is still active must be confirmed in Jobber's changelog.
+  if (source === 'jobber' && !/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(s.jobberGraphqlVersion)) {
+    throw new Error('Config jobberGraphqlVersion must be an active Jobber API version date in YYYY-MM-DD format (documented newest at build time: 2026-09-25).');
+  }
   Object.keys(DEFAULTS).filter(function (k) { return k !== 'quoteStalledDays'; }).forEach(function (k) {
     let n = toNum(cfg[k], DEFAULTS[k]);
     if (n < 0) { notes.push('Config ' + k + ' cannot be negative. Using ' + DEFAULTS[k] + '.'); n = DEFAULTS[k]; }
@@ -706,10 +711,34 @@ function gqlIso(v, tz, notes, label, dst) {
   return t.iso;
 }
 
+// Merge every HTTP response item (one per page) for one root before normalization. Page errors or unusable
+// pages make the whole root unusable (reported as a Heads-up, never a partial silent read). The last page's
+// pageInfo is kept so a reached page cap still reports hasNextPage = true.
+const JOBBER_MAX_PAGES_PER_ROOT = 20;
+function mergeJobberPages(items, key) {
+  const nodes = [];
+  let pageInfo = null;
+  let pages = 0;
+  for (const item of (items || [])) {
+    const r = item && item.json;
+    if (r && Array.isArray(r.errors) && r.errors.length) return r;
+    const pageNodes = gqlNodes(r, key);
+    const connection = r && r.data && r.data[key];
+    if (pageNodes === null || !connection || !connection.pageInfo) {
+      return { errors: [{ message: 'Expected a Jobber connection page with nodes and pageInfo' + (r && r.error ? ' (request failed: ' + String(r.error.message || r.error).slice(0, 120) + ')' : '') }] };
+    }
+    for (const node of pageNodes) nodes.push(node);
+    pageInfo = connection.pageInfo;
+    pages++;
+  }
+  if (!pageInfo) return { errors: [{ message: 'No Jobber pages were returned' }] };
+  return { data: { [key]: { nodes, pageInfo } }, pagesRead: pages };
+}
+
 function normalizeJobberGraphql(settings, raw) {
   const tz = settings.timezone;
   const headsUp = (settings.headsUp || []).concat([
-    'Jobber live mapping is an unverified first draft: GraphQL field names, status values, and paging have not been checked against a live Jobber account. The CSV export path is the recommended way to start.',
+    'Jobber live mapping still needs a read-only account test for amount fields (invoice balance and quote total), status values, and paging. If an amount is missing or rejected it is left unknown, never replaced by an invoice total. The CSV export path is the recommended way to start.',
   ]);
   const input = raw && typeof raw === 'object' ? raw : {};
   const single = input.data && typeof input.data === 'object' && !input.jobs && !input.invoices && !input.quotes;
@@ -732,7 +761,7 @@ function normalizeJobberGraphql(settings, raw) {
     out.supplied[k] = true;
     const d = r && r.data ? r.data : r;
     const pi = d && d[k] && d[k].pageInfo;
-    if (pi && pi.hasNextPage === true) headsUp.push('Jobber "' + k + '" has more pages than this draft reads (first ' + nodes.length + '). Counts and totals may be incomplete.');
+    if (pi && pi.hasNextPage === true) headsUp.push('Jobber "' + k + '" stopped with more pages available (' + nodes.length + ' records read, cap ' + JOBBER_MAX_PAGES_PER_ROOT + ' requests per root). Counts, totals and ranking are incomplete.');
     const seen = new Set();
     let skipped = 0;
     nodes.forEach(function (n) {
@@ -757,7 +786,7 @@ function normalizeJobberGraphql(settings, raw) {
         const st = n.jobStatus !== undefined ? n.jobStatus : n.status;
         out.jobs.push({
           id: String(n.jobNumber !== undefined && n.jobNumber !== null ? n.jobNumber : n.id), title: String(n.title || ''), client: gqlClient(n), address: gqlAddress(n),
-          statusRaw: String(st || ''), status: jobStatusKey(st), startAt: starts[0] || '', endAt: ends.length ? ends[ends.length - 1] : '',
+          statusRaw: String(st || ''), status: jobStatusKey(st), startAt: moreVisits ? '' : (starts[0] || ''), endAt: !moreVisits && ends.length ? ends[ends.length - 1] : '',
           createdAt: gqlIso(n.createdAt, tz, bad, 'job ' + n.id + ' createdAt', dst), completedAt: gqlIso(n.completedAt, tz, bad, 'job ' + n.id + ' completedAt', dst),
           total: gqlMoney(n.total !== undefined ? n.total : (n.amounts && n.amounts.total)), assigned: '',
           visitCount: visits && !moreVisits ? visits.length : null, unscheduledVisits: visits && !moreVisits ? unsched : null, startKnown: visits !== null && !moreVisits,
@@ -785,7 +814,7 @@ function normalizeJobberGraphql(settings, raw) {
     if (skipped) headsUp.push('Jobber "' + k + '" omitted ' + skipped + ' rows without a unique record ID.');
     if (nodes.length && !out[k].length) out.supplied[k] = false;
   });
-  if (truncatedVisits) headsUp.push(truncatedVisits + ' Jobber jobs have additional visit pages. Visit-derived flags for those jobs are unavailable.');
+  if (truncatedVisits) headsUp.push(truncatedVisits + ' Jobber jobs have more than 20 visits, so visit dates and counts are suppressed for them (visit-derived flags are unavailable; nested visit paging is not yet implemented).');
   headsUp.push(...dst);
   if (bad.length) headsUp.push(bad.length + ' date ' + plural(bad.length, 'value') + ' from Jobber could not be read and ' + plural(bad.length, 'was', 'were') + ' left blank (' + bad.slice(0, 3).join('; ') + (bad.length > 3 ? '; ...' : '') + ').');
   return Object.assign(out, { settings: Object.assign({}, settings, { headsUp: uniqueList(headsUp) }) });
@@ -1107,17 +1136,18 @@ function renderMessage(data) {
 // @@END
 // GraphQL documents used by workflow.n8n.json. Queries only (no mutations). UNVERIFIED field names; see README.
 const JOBBER_GRAPHQL_URL = 'https://api.getjobber.com/api/graphql';
+const JOBBER_DEFAULT_API_VERSION = '2026-09-25'; // newest Active Version on Jobber's public changelog as of 2026-11-27
 const JOBBER_QUERIES = {
-  jobs: 'query MorningOpsJobs { jobs(first: 50) { nodes { id jobNumber title jobStatus createdAt completedAt total client { name } visits(first: 20) { nodes { id startAt endAt } } } pageInfo { hasNextPage endCursor } } }',
+  jobs: 'query MorningOpsJobs { jobs(first: 50) { nodes { id jobNumber title jobStatus createdAt completedAt total client { name } visits(first: 20) { nodes { id startAt endAt } pageInfo { hasNextPage endCursor } } } pageInfo { hasNextPage endCursor } } }',
   invoices: 'query MorningOpsInvoices { invoices(first: 50) { nodes { id invoiceNumber invoiceStatus issuedDate dueDate amounts { total invoiceBalance } client { name } } pageInfo { hasNextPage endCursor } } }',
   quotes: 'query MorningOpsQuotes { quotes(first: 50) { nodes { id quoteNumber title quoteStatus sentAt amounts { total } client { name } } pageInfo { hasNextPage endCursor } } }',
 };
 
 module.exports = {
-  DEFAULTS, JOBBER_GRAPHQL_URL, JOBBER_QUERIES, REPORTS, JOB_COLUMNS, INVOICE_COLUMNS, QUOTE_COLUMNS,
+  DEFAULTS, JOBBER_DEFAULT_API_VERSION, JOBBER_MAX_PAGES_PER_ROOT, JOBBER_GRAPHQL_URL, JOBBER_QUERIES, REPORTS, JOB_COLUMNS, INVOICE_COLUMNS, QUOTE_COLUMNS,
   isBlank, parseTime, localDate, dayDiff, fmtMoney, headerKey, jobStatusKey, invoiceStatusKey, quoteStatusKey,
   prepareSettings, parseCsvTable, parseCsv, canonicalizeRows, resolveWall, toIsoInZone, toLocalDate, parseMoney,
   prepareReport, normalizeReportExport, normalizeJobsExport, normalizeInvoicesExport, normalizeQuotesExport,
-  classifyCsvTable, datasetFromCsvFiles, normalizeJobberGraphql,
+  classifyCsvTable, datasetFromCsvFiles, mergeJobberPages, normalizeJobberGraphql,
   jobsQueue, invoicingQueue, quoteQueue, runTriage, renderMessage,
 };
