@@ -956,7 +956,9 @@ function invoicingQueue(data) {
   } else {
     out.ready.computed = true;
     let noDate = 0;
+    let unknownStatus = 0;
     (data.jobs || []).forEach(function (j) {
+      if (!j.status || j.status === 'other') unknownStatus++;
       if (j.status !== 'requires_invoicing') return;
       const since = j.completedAt || j.endAt || '';
       const ageDays = ageDaysFromIso(since, ctx);
@@ -970,6 +972,10 @@ function invoicingQueue(data) {
       return String(a.id) < String(b.id) ? -1 : (String(a.id) > String(b.id) ? 1 : 0);
     });
     out.ready.count = out.ready.items.length;
+    if (unknownStatus) {
+      if (!out.ready.count) out.ready.computed = false;
+      out.headsUp.push('Requires Invoicing could not be checked for ' + unknownStatus + ' job(s) with an unrecognized status.');
+    }
     const known = out.ready.items.filter(function (i) { return i.total !== null && i.total !== undefined; });
     out.ready.knownTotalCount = known.length;
     out.ready.total = known.length ? known.reduce(function (a, i) { return a + i.total; }, 0) : null;
