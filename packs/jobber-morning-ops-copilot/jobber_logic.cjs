@@ -165,7 +165,8 @@ function prepareSettings(cfg, nowMs) {
   if (override.bad) throw new Error('Config asOfOverride must be a valid date and time.');
   if (override.note) notes.push('Config asOfOverride used the shop-local daylight-saving policy (' + override.note + ').');
   const asOfMs = parseTime(override.iso) ?? nowMs;
-  const delivery = ['email', 'slack', 'both', 'none'].indexOf(lc(cfg.delivery)) === -1 ? 'email' : lc(cfg.delivery);
+  const requestedDelivery = cfg.delivery === undefined ? 'email' : lc(cfg.delivery);
+  const delivery = ['email', 'slack', 'both', 'none'].includes(requestedDelivery) ? requestedDelivery : 'none';
   const s = {
     businessName: isBlank(cfg.businessName) ? 'Your Business Name' : String(cfg.businessName),
     timezone: tz,
@@ -245,10 +246,18 @@ function parseCsvTable(text) {
   if (duplicates.length) {
     return { headers: header, rows: [], warnings: ['Duplicate CSV headers: ' + duplicates.join(', ') + '.'] };
   }
+  // Some reports end in short subtotal or blank-ID footer rows. The normalizer skips these.
+  const idHeaders = [...JOB_COLUMNS[0].aliases, ...INVOICE_COLUMNS[0].aliases, ...QUOTE_COLUMNS[0].aliases,
+    'job_id', 'invoice_id', 'quote_id'].map(headerKey);
+  const idColumns = header.map((name, i) => idHeaders.includes(headerKey(name)) ? i : -1).filter(i => i >= 0);
   const body = [];
   rows.slice(1).forEach(function (r, idx) {
-    if (r.length > header.length) {
-      warnings.push('CSV data record ' + (idx + 2) + ' has more columns than the header. Check for an unescaped comma.');
+    const footer = r.length < header.length && idColumns.length && idColumns.every(i =>
+      !r[i]?.trim() || /^(?:total|totals|subtotal|grand total|sum)$/i.test(r[i].trim()));
+    if (!footer && r.length !== header.length) {
+      warnings.push('CSV data record ' + (idx + 2) + (r.length > header.length
+        ? ' has more columns than the header. Check for an unescaped comma.'
+        : ' has fewer columns than the header. Check for a truncated row.'));
       return;
     }
     body.push(Object.fromEntries(header.map(function (h, i) {
@@ -328,6 +337,18 @@ function canonicalizeRows(rows, columns, headersIn) {
     columns.forEach(function (col) {
       const values = candidates[col.key].filter(function (h) { return !isBlank(r[h]); });
       const h = values[0];
+      const pairedTime = { scheduled_start: 'starttime', scheduled_end: 'endtime' }[col.key];
+      if (pairedTime && values.length === 2) {
+        const clock = values.find(function (name) { return headerKey(name) === pairedTime; });
+        const date = values.find(function (name) { return name !== clock; });
+        if (clock && /^\d{1,2}:\d{2}(?::\d{2})?\s*(?:[AP]M)?$/i.test(r[clock])) {
+          const parts = parseDateParts(String(r[date]).trim());
+          if (parts && !parts.bad && !parts.hasTime) {
+            o[col.key] = String(r[date]).trim() + ' ' + String(r[clock]).trim();
+            return;
+          }
+        }
+      }
       o[col.key] = h === undefined ? '' : String(r[h]).trim();
       if (values.some(function (other) { return lc(r[other]) !== lc(o[col.key]); })) {
         conflicts.push('Row ' + (idx + 2) + ' has conflicting ' + col.key + ' columns. Used "' + h + '".');

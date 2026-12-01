@@ -88,7 +88,6 @@ const cfg = [
   ['ownerSlackChannel', '#dispatch-owner-only', 'string'],
   ['stApiBase', 'https://api.servicetitan.io', 'string'],
   ['stTenantId', 'PASTE_TENANT_ID_HERE', 'string'],
-  ['stAppKey', 'PASTE_APP_KEY_HERE', 'string'],
   ['csvFolder', '/home/node/.n8n-files/dispatch-exports', 'string'],
   ['asOfOverride', '', 'string'],
   ['digestHour', 7, 'number'],
@@ -136,7 +135,7 @@ live.forEach(([name, p, q], i) => {
     sendQuery: true,
     queryParameters: { parameters: q.map(([k, v]) => ({ name: k, value: v.indexOf('{{') >= 0 ? '=' + v : v })) },
     sendHeaders: true,
-    headerParameters: { parameters: [{ name: 'ST-App-Key', value: `={{ ${PS}.stAppKey }}` }] },
+    headerParameters: { parameters: [{ name: 'ST-App-Key', value: '={{ $env.SERVICETITAN_APP_KEY }}' }] },
     options: {},
   }, {
     credentials: { oAuth2Api: { id: 'PLACEHOLDER_SERVICETITAN', name: 'ServiceTitan OAuth2 client credentials (PLACEHOLDER)' } },
@@ -197,7 +196,7 @@ add('Post to owner Slack', 'n8n-nodes-base.slack', 2.3, [X + 1680, 640], {
 note('Note: Start here', [-40, 80], 620, 330, 4,
   '## START HERE: ServiceTitan Dispatch & Capacity Copilot (DRAFT v0.1.0)\nFour read-only dispatch reports for an Operations Manager, delivered to the OWNER only: (1) Booking QA & skill-tier routing, (2) open-capacity & unsold-estimate callback queue, (3) Morning Dispatch KPI digest, (4) after-hours handoff.\n\n**Do these in order:**\n1. Import this file (done). It is inactive, and the Schedule node is switched off.\n2. Leave **source** = test and click **Execute workflow** on Manual Test Run. The result is a [TEST] message built from fictional HVAC / plumbing / electrical sample data.\n3. Compare it with sample_test_digest.md.\n4. Switch to **csv** (your own ServiceTitan report exports) and re-run. Still [TEST].\n5. Only then think about go-live. See the Go live note.\n\nStatus: DRAFT. Designed from public ServiceTitan docs and checked as importable JSON. NOT tested against a live ServiceTitan, Gmail, or Slack account.');
 note('Note: Config guide', [280, 80], 560, 330, 5,
-  '## Config fields\n- **source**: test (built-in fictional data, default) | csv (read exports from csvFolder) | servicetitan (live read-only GETs). Anything else falls back to test.\n- **testMode**: ON by default. Messages are labeled [TEST]. source = test always forces it on.\n- **delivery**: email | slack | both | none. Owner only.\n- **ownerEmail / ownerSlackChannel**: YOUR address and a private channel. Never a customer.\n- **stApiBase / stTenantId / stAppKey**: paste-here placeholders for the live path. Unused unless source = servicetitan.\n- **csvFolder**: folder with technicians.csv, jobs.csv, capacity.csv, memberships.csv, estimates.csv, calls.csv. n8n only reads files inside its allowed folder.\n- **asOfOverride**: optional ISO time to pretend it is a different moment (needed to run old exports). Blank = now.\n- Thresholds: replacementAgeYears, membershipOverdueDays, estimateStaleDays, bookingLookbackHours, repeatWindowDays, capacityLookaheadDays, afterHoursStartHour (17 = 5 PM), maxItemsPerSection, historyDays. digestHour is informational; the Schedule node sets the real time (7:00 AM).');
+  '## Config fields\n- **source**: test (built-in fictional data, default) | csv (read exports from csvFolder) | servicetitan (live read-only GETs). Anything else falls back to test.\n- **testMode**: ON by default. Messages are labeled [TEST]. source = test always forces it on.\n- **delivery**: email | slack | both | none. Owner only.\n- **ownerEmail / ownerSlackChannel**: YOUR address and a private channel. Never a customer.\n- **stApiBase / stTenantId**: live path settings. Supply SERVICETITAN_APP_KEY to the HTTP nodes through the n8n runtime environment. Unused unless source = servicetitan.\n- **csvFolder**: folder with technicians.csv, jobs.csv, capacity.csv, memberships.csv, estimates.csv, calls.csv. n8n only reads files inside its allowed folder.\n- **asOfOverride**: optional ISO time to pretend it is a different moment (needed to run old exports). Blank = now.\n- Thresholds: replacementAgeYears, membershipOverdueDays, estimateStaleDays, bookingLookbackHours, repeatWindowDays, capacityLookaheadDays, afterHoursStartHour (17 = 5 PM), maxItemsPerSection, historyDays. digestHour is informational; the Schedule node sets the real time (7:00 AM).');
 note('Note: Safety defaults', [880, 80], 520, 330, 6,
   '## Safety defaults\n- Imported **inactive**; Schedule **disabled**.\n- **testMode** ON; source = **test**.\n- **Read-only**: ServiceTitan nodes are GET only. No POST, PUT, PATCH, or DELETE.\n- **No customer messages**: there is no SMS, no Twilio, and no customer email node anywhere in this file.\n- The callback queue is a **draft list for dispatchers**. A person decides who to call.\n- Booking QA **suggests** routing. It never reassigns a job.\n- Never invents numbers. A metric that cannot be computed becomes a "Heads-up" line.');
 note('Note: ServiceTitan v2 endpoints (UNVERIFIED)', [1040, 20], 1900, 230, 3,

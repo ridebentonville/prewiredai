@@ -186,7 +186,8 @@ function prepareSettings(cfg, nowMs) {
   if (override.bad) throw new Error('Config asOfOverride must be a valid date and time.');
   if (override.note) notes.push('Config asOfOverride used the shop-local daylight-saving policy (' + override.note + ').');
   const asOfMs = parseTime(override.iso);
-  const delivery = ['email', 'slack', 'both', 'none'].indexOf(lc(cfg.delivery)) === -1 ? 'email' : lc(cfg.delivery);
+  const requestedDelivery = cfg.delivery === undefined ? 'email' : lc(cfg.delivery);
+  const delivery = ['email', 'slack', 'both', 'none'].includes(requestedDelivery) ? requestedDelivery : 'none';
   const s = {
     businessName: isBlank(cfg.businessName) ? 'Your Business Name' : oneLine(cfg.businessName),
     timezone: tz,

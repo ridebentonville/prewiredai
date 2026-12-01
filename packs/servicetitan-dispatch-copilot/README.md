@@ -52,7 +52,6 @@ All settings live in the **Config** node.
 | `ownerSlackChannel` | #dispatch-owner-only | A private channel only you can read. |
 | `stApiBase` | https://api.servicetitan.io | Live path only. |
 | `stTenantId` | PASTE_TENANT_ID_HERE | Live path only. Paste-here placeholder. |
-| `stAppKey` | PASTE_APP_KEY_HERE | Live path only. Paste-here placeholder. |
 | `csvFolder` | /home/node/.n8n-files/dispatch-exports | Folder holding your six CSV files (csv source). n8n only reads files inside its allowed folder. |
 | `asOfOverride` | blank | Optional ISO time to run an older export as if it were that moment. Blank means now. |
 | `digestHour` | 7 | For reference. The Schedule node sets the real time. |
@@ -128,7 +127,7 @@ An upload that arrives by email or webhook is always treated as `csv` and still 
 
 **Six-file CSV set (still supported).** For the original `source` = `csv` path in `workflow.n8n.json` and `unassigned-aging-watch.json`, save `technicians.csv`, `jobs.csv`, `capacity.csv`, `memberships.csv`, `estimates.csv`, and `calls.csv` in `csvFolder`. Those two workflows now also accept the human ServiceTitan headers above in their jobs file; the fixture column names still work. For the Aging Watch, export a job report as `aging_jobs.csv` (or `jobs.csv` with the extra `skill`, `zone`, `tech_ids`, `unassigned_since`, and `multi_day` columns shown in `fixtures/aging_jobs.csv`). The `fixtures/` folder shows the snake_case column names. This path reads files only.
 
-**ServiceTitan v2 (live, read-only, unverified).** Set `source` to `servicetitan`, attach an n8n OAuth2 (client credentials) credential, and paste your tenant ID and app key into Config. The workflow makes these GET requests, all under `{stApiBase}/{module}/v2/tenant/{tenantId}/`:
+**ServiceTitan v2 (live, read-only, unverified).** Set `source` to `servicetitan`, attach an n8n OAuth2 (client credentials) credential, and set the tenant ID in Config and provision `SERVICETITAN_APP_KEY` in the n8n runtime. The HTTP nodes read that variable directly. Use the CSV path if runtime secret access is unavailable. The workflow makes these GET requests, all under `{stApiBase}/{module}/v2/tenant/{tenantId}/`:
 
 | Purpose | Path (relative to the tenant) |
 | --- | --- |

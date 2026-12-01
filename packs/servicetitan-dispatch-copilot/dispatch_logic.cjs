@@ -180,7 +180,8 @@ function prepareSettings(cfg, nowMs) {
   const tz = isBlank(cfg.timezone) ? 'America/Chicago' : String(cfg.timezone);
   const override = parseTime(cfg.asOfOverride);
   const asOfMs = override !== null ? override : nowMs;
-  const delivery = ['email', 'slack', 'both', 'none'].indexOf(lc(cfg.delivery)) === -1 ? 'email' : lc(cfg.delivery);
+  const requestedDelivery = cfg.delivery === undefined ? 'email' : lc(cfg.delivery);
+  const delivery = ['email', 'slack', 'both', 'none'].includes(requestedDelivery) ? requestedDelivery : 'none';
   const s = {
     businessName: isBlank(cfg.businessName) ? 'Your Business Name' : String(cfg.businessName),
     timezone: tz,
@@ -191,7 +192,6 @@ function prepareSettings(cfg, nowMs) {
     ownerSlackChannel: isBlank(cfg.ownerSlackChannel) ? '' : String(cfg.ownerSlackChannel).trim(),
     stApiBase: isBlank(cfg.stApiBase) ? 'https://api.servicetitan.io' : String(cfg.stApiBase).replace(/\/+$/, ''),
     stTenantId: isBlank(cfg.stTenantId) ? '' : String(cfg.stTenantId).trim(),
-    stAppKey: isBlank(cfg.stAppKey) ? '' : String(cfg.stAppKey).trim(),
     csvFolder: isBlank(cfg.csvFolder) ? '' : String(cfg.csvFolder).trim(),
     asOf: new Date(asOfMs).toISOString(),
     headsUp: notes,
@@ -1318,7 +1318,7 @@ function kpiDigest(data) {
     reportDate: reportDate,
     utilization: { team: team, perTech: perTech },
     responseTime: responseTime,
-    openCapacity: cap ? { hours: cap.openHours, slots: cap.openSlots, windows: cap.openWindowCount, lookaheadDays: cap.lookaheadDays } : null,
+    openCapacity: cap && data.capacityKnown !== false ? { hours: cap.openHours, slots: cap.openSlots, windows: cap.openWindowCount, lookaheadDays: cap.lookaheadDays } : null,
     unworkedEstimates: cap ? { count: cap.unworkedEstimates.count, total: cap.unworkedEstimates.total } : null,
     bookingQa: qa ? { reviewed: qa.reviewedCount, flagged: qa.flaggedCount } : null,
     headsUp: headsUp,
@@ -1528,7 +1528,16 @@ function normalizeServiceTitan(settings, raw) {
   // Open windows are derived as shift time minus booked appointment time, because the Dispatch capacity
   // query endpoint is a POST and this pack never writes. Gaps under 60 minutes are ignored.
   const capacityWindows = [];
-  rows(raw.shifts).forEach(function (sh) {
+  const complete = response => response && !response.error && Array.isArray(response.data) && response.hasMore !== true;
+  const capacityKnown = [raw.shifts, raw.assignments, raw.appointments].every(complete) &&
+    rows(raw.assignments).every(assignment => {
+      const appointment = apptById[assignment.appointmentId];
+      return !isBlank(assignment.technicianId) && appointment && parseTime(appointment.start) !== null &&
+        parseTime(appointment.end) > parseTime(appointment.start);
+    });
+  if (!capacityKnown) headsUp.push('Open capacity unavailable: shifts, assignments or appointment windows could not be verified.');
+  const usableShifts = capacityKnown ? rows(raw.shifts) : [];
+  usableShifts.forEach(function (sh) {
     const s0 = parseTime(sh.start), e0 = parseTime(sh.end);
     if (s0 === null || e0 === null) return;
     const busy = rows(raw.assignments).filter(function (a) { return String(a.technicianId) === String(sh.technicianId); })
@@ -1565,7 +1574,7 @@ function normalizeServiceTitan(settings, raw) {
   });
   return {
     settings: Object.assign({}, settings, { headsUp: headsUp }),
-    technicians: technicians, jobs: jobs, capacityWindows: capacityWindows, memberships: memberships, estimates: estimates, calls: calls,
+    technicians: technicians, jobs: jobs, capacityKnown, capacityWindows: capacityWindows, memberships: memberships, estimates: estimates, calls: calls,
   };
 }
 
@@ -1687,8 +1696,8 @@ function normalizeAgingServiceTitan(settings, raw) {
   });
   const jobs = rows(raw.jobs).map(function (j) {
     const id = String(j.jobNumber || j.id);
-    const a = apptByJob[j.id] || apptByJob[id] || {};
-    const techIds = uniqueIds(assignByJob[j.id] || assignByJob[id] || []);
+    const a = apptByJob[j.id] || {};
+    const techIds = uniqueIds(assignByJob[j.id] || []);
     const skill = j.skill || (j.skills && j.skills[0] && (j.skills[0].name || j.skills[0])) || (j.jobType && j.jobType.name) || '';
     const zone = j.zone || j.zoneName || (j.territory && (j.territory.name || j.territory)) || j.businessUnitLocation || '';
     return {

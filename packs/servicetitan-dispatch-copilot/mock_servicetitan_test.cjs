@@ -77,7 +77,7 @@ check('Config timezone and businessName placeholder', () => {
 check('Config has owner-only delivery fields and ServiceTitan paste-here placeholders', () => {
   assert.ok('ownerEmail' in cfgVals && 'ownerSlackChannel' in cfgVals && 'delivery' in cfgVals);
   assert.match(cfgVals.stTenantId, /^PASTE_.*_HERE$/);
-  assert.match(cfgVals.stAppKey, /^PASTE_.*_HERE$/);
+  assert.ok(!('stAppKey' in cfgVals));
 });
 check('Config has sensible thresholds', () => {
   assert.strictEqual(cfgVals.digestHour, 7);
@@ -465,7 +465,7 @@ const loadCsv = (prep) => runNode('Parse CSV Exports', {
     assert.strictEqual(agingCfgVals.agingThresholdMinutes, 20);
     assert.strictEqual(agingCfgVals.timezone, 'America/Chicago');
     assert.match(agingCfgVals.stTenantId, /^PASTE_.*_HERE$/);
-    assert.match(agingCfgVals.stAppKey, /^PASTE_.*_HERE$/);
+    assert.ok(!('stAppKey' in agingCfgVals));
   });
   check('aging settings.executionOrder is v1 and timezone is America/Chicago', () => {
     assert.strictEqual(aging.wf.settings.executionOrder, 'v1');

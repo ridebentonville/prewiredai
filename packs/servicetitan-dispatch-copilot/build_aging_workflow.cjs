@@ -92,7 +92,6 @@ const cfg = [
   ['ownerSlackChannel', '#dispatch-owner-only', 'string'],
   ['stApiBase', 'https://api.servicetitan.io', 'string'],
   ['stTenantId', 'PASTE_TENANT_ID_HERE', 'string'],
-  ['stAppKey', 'PASTE_APP_KEY_HERE', 'string'],
   ['csvFolder', '/home/node/.n8n-files/dispatch-exports', 'string'],
   ['asOfOverride', '', 'string'],
   ['agingThresholdMinutes', logic.AGING_DEFAULT_THRESHOLD_MINUTES, 'number'],
@@ -127,7 +126,7 @@ live.forEach(([name, p, q], i) => {
     sendQuery: true,
     queryParameters: { parameters: q.map(([k, v]) => ({ name: k, value: v.indexOf('{{') >= 0 ? '=' + v : v })) },
     sendHeaders: true,
-    headerParameters: { parameters: [{ name: 'ST-App-Key', value: `={{ ${PS}.stAppKey }}` }] },
+    headerParameters: { parameters: [{ name: 'ST-App-Key', value: '={{ $env.SERVICETITAN_APP_KEY }}' }] },
     options: {},
   }, {
     credentials: { oAuth2Api: { id: 'PLACEHOLDER_SERVICETITAN', name: 'ServiceTitan OAuth2 client credentials (PLACEHOLDER)' } },
@@ -179,7 +178,7 @@ add('Post to owner Slack', 'n8n-nodes-base.slack', 2.3, [X + 840, 640], {
 note('Note: Start here', [-40, 80], 620, 330, 4,
   '## START HERE: Unassigned-Job Aging Watch (DRAFT v0.2.0)\nA read-only 15-minute poll for HVAC, plumbing, and electrical shops. It flags jobs sitting in Unassigned past a configurable threshold (default 20 minutes), blank skill tags, missing zone assignments, and multi-tech / multi-day jobs that Dispatch Pro Auto Mode can silently drop or ping-pong. The alert goes to the OWNER only (email and/or Slack). An SMS-length summary is included in the payload for the same owner channels. Nothing is written back to the board.\n\n**Do these in order:**\n1. Import this file (done). It is inactive, and the 15-minute Schedule node is switched off.\n2. Leave **source** = test and click **Execute workflow** on Manual Test Run. The result is a [TEST] alert built from fictional sample data.\n3. Compare it with sample_aging_alert.md.\n4. Switch to **csv** (your own ServiceTitan job export) and re-run. Still [TEST].\n5. Only then think about go-live. See the Go live note.\n\nStatus: DRAFT. Designed from public ServiceTitan docs and checked as importable JSON. NOT tested against a live ServiceTitan, Gmail, or Slack account.');
 note('Note: Config guide', [280, 80], 560, 330, 5,
-  '## Config fields\n- **source**: test (built-in fictional data, default) | csv (read exports from csvFolder) | servicetitan (live read-only GETs). Anything else falls back to test.\n- **testMode**: ON by default. Messages are labeled [TEST]. source = test always forces it on.\n- **delivery**: email | slack | both | none. Owner only. The alert text is also short enough to paste into an owner SMS, but this draft does not include a Twilio or customer-SMS node.\n- **ownerEmail / ownerSlackChannel**: YOUR address and a private channel. Never a customer.\n- **stApiBase / stTenantId / stAppKey**: paste-here placeholders for the live path. Unused unless source = servicetitan.\n- **csvFolder**: folder with aging_jobs.csv (or jobs.csv with the same columns) and optional technicians.csv. n8n only reads files inside its allowed folder.\n- **asOfOverride**: optional ISO time to pretend it is a different moment. Blank = now.\n- **agingThresholdMinutes**: how long a job may sit in Unassigned before it is flagged. Default 20 (use 15–20 to match how your shop works).');
+  '## Config fields\n- **source**: test (built-in fictional data, default) | csv (read exports from csvFolder) | servicetitan (live read-only GETs). Anything else falls back to test.\n- **testMode**: ON by default. Messages are labeled [TEST]. source = test always forces it on.\n- **delivery**: email | slack | both | none. Owner only. The alert text is also short enough to paste into an owner SMS, but this draft does not include a Twilio or customer-SMS node.\n- **ownerEmail / ownerSlackChannel**: YOUR address and a private channel. Never a customer.\n- **stApiBase / stTenantId**: live path settings. Supply SERVICETITAN_APP_KEY to the HTTP nodes through the n8n runtime environment. Unused unless source = servicetitan.\n- **csvFolder**: folder with aging_jobs.csv (or jobs.csv with the same columns) and optional technicians.csv. n8n only reads files inside its allowed folder.\n- **asOfOverride**: optional ISO time to pretend it is a different moment. Blank = now.\n- **agingThresholdMinutes**: how long a job may sit in Unassigned before it is flagged. Default 20 (use 15–20 to match how your shop works).');
 note('Note: Safety defaults', [880, 80], 520, 330, 6,
   '## Safety defaults\n- Imported **inactive**; 15-minute Schedule **disabled**.\n- **testMode** ON; source = **test**.\n- **Read-only / zero board write-back**: ServiceTitan nodes are GET only. No POST, PUT, PATCH, or DELETE. The dispatcher stays 100% in control.\n- **No customer messages**: there is no SMS, no Twilio, and no customer email node anywhere in this file.\n- It never assigns, reassigns, or moves a job. It only flags.\n- Never invents numbers. A metric that cannot be computed becomes a "Heads-up" line.');
 note('Note: ServiceTitan v2 endpoints (UNVERIFIED)', [1040, 20], 1400, 230, 3,
