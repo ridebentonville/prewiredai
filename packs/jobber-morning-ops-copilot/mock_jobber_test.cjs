@@ -728,7 +728,7 @@ check('GraphQL: absent or malformed visit dates do not mean an explicit unschedu
   const ds = logic.normalizeJobberGraphql(csvSettings({ source: 'jobber' }), { data: { jobs: { nodes: [
     { id: 'bad', jobStatus: 'Active', visits: { nodes: [{ startAt: '2026-02-30', endAt: null }] } },
     { id: 'missing', jobStatus: 'Active', visits: { nodes: [{}] } },
-    { id: 'truncated', jobStatus: 'Active', visits: { nodes: [{ startAt: null, endAt: null }], pageInfo: { hasNextPage: true } } },
+    { id: 'truncated', jobStatus: 'Active', visits: { nodes: [{ startAt: null, endAt: null }], pageInfo: { hasNextPage: true, endCursor: 'v1' } } },
   ], pageInfo: { hasNextPage: false, endCursor: null } } } });
   assert.strictEqual(logic.jobsQueue(ds).total, 0);
   assert.match(ds.settings.headsUp.join(' '), /more than 20 visits/);
@@ -919,6 +919,17 @@ check('graphql: jobs with more than 20 visits (nested hasNextPage) suppress visi
   assert.match(d.settings.headsUp.join('\n'), /1 Jobber jobs have more than 20 visits, so visit dates and counts are suppressed/);
   const q = logic.runTriage(d).jobsQueue;
   assert.ok(!ids(q.items).includes('7001'), 'truncated job is not flagged unscheduled');
+});
+check('graphql: visits nodes with missing or malformed nested pageInfo are treated as incomplete', () => {
+  const mk = (vis) => logic.normalizeJobberGraphql(gqlSettings(), { jobs: { data: { jobs: { nodes: [{ id: 'j1', jobNumber: 9, jobStatus: 'Active', visits: vis }], pageInfo: { hasNextPage: false, endCursor: null } } } } });
+  const nodes = [{ id: 'v1', startAt: null, endAt: null }];
+  [['missing', { nodes }], ['string', { nodes, pageInfo: 'x' }], ['no boolean', { nodes, pageInfo: {} }], ['more without cursor', { nodes, pageInfo: { hasNextPage: true } }]].forEach(([label, vis]) => {
+    const d = mk(vis); const j = d.jobs[0];
+    assert.deepStrictEqual([j.visitCount, j.unscheduledVisits, j.startKnown, j.startAt], [null, null, false, ''], label);
+    assert.match(d.settings.headsUp.join('\n'), /visit/i, label);
+  });
+  const ok = mk({ nodes, pageInfo: { hasNextPage: false, endCursor: null } }).jobs[0];
+  assert.deepStrictEqual([ok.visitCount, ok.unscheduledVisits, ok.startKnown], [1, 1, true]);
 });
 check('graphql: queries are read-only documents', () => {
   Object.values(logic.JOBBER_QUERIES).forEach((q) => { assert.match(q, /^query /); assert.ok(!/mutation/i.test(q)); });

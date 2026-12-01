@@ -769,6 +769,7 @@ function normalizeJobberGraphql(settings, raw) {
   const resp = function (k) { return single ? input : input[k]; };
   const bad = [];
   let truncatedVisits = 0;
+  let unverifiedVisits = 0;
   const dst = [];
   const out = { jobs: [], invoices: [], quotes: [], supplied: { jobs: false, invoices: false, quotes: false } };
   ['jobs', 'invoices', 'quotes'].forEach(function (k) {
@@ -798,8 +799,12 @@ function normalizeJobberGraphql(settings, raw) {
       seen.add(String(n.id));
       if (k === 'jobs') {
         const visits = n.visits && Array.isArray(n.visits.nodes) ? n.visits.nodes : (Array.isArray(n.visits) ? n.visits : null);
-        const moreVisits = n.visits && n.visits.pageInfo && n.visits.pageInfo.hasNextPage === true;
-        if (moreVisits) truncatedVisits++;
+        // Nested completeness is indeterminate unless visits.pageInfo is present, well formed, and hasNextPage is not true.
+        const vpi = n.visits && typeof n.visits === 'object' ? n.visits.pageInfo : undefined;
+        const vpiOk = !!vpi && typeof vpi === 'object' && !jobberPageInfoProblem(vpi);
+        const moreVisits = visits !== null && (!vpiOk || vpi.hasNextPage === true);
+        if (moreVisits && vpiOk) truncatedVisits++;
+        else if (moreVisits) unverifiedVisits++;
         const starts = []; const ends = [];
         let unsched = 0;
         (visits || []).forEach(function (v) {
@@ -843,6 +848,7 @@ function normalizeJobberGraphql(settings, raw) {
     if (skipped) headsUp.push('Jobber "' + k + '" omitted ' + skipped + ' rows without a unique record ID.');
     if (nodes.length && !out[k].length) out.supplied[k] = false;
   });
+  if (unverifiedVisits) headsUp.push(unverifiedVisits + ' Jobber jobs returned visits without usable nested pageInfo, so visit completeness cannot be confirmed and visit dates, counts and unscheduled flags are suppressed for them.');
   if (truncatedVisits) headsUp.push(truncatedVisits + ' Jobber jobs have more than 20 visits, so visit dates and counts are suppressed for them (visit-derived flags are unavailable; nested visit paging is not yet implemented).');
   headsUp.push(...dst);
   if (bad.length) headsUp.push(bad.length + ' date ' + plural(bad.length, 'value') + ' from Jobber could not be read and ' + plural(bad.length, 'was', 'were') + ' left blank (' + bad.slice(0, 3).join('; ') + (bad.length > 3 ? '; ...' : '') + ').');
