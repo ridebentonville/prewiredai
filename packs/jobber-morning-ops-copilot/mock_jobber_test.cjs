@@ -925,6 +925,79 @@ check('graphql: queries are read-only documents', () => {
   assert.strictEqual(logic.JOBBER_GRAPHQL_URL, 'https://api.getjobber.com/api/graphql');
 });
 
+// ---- test-fix sprint 2026-11-30: extra mocked-response coverage (no live calls; shapes are mock-only) ----
+const invNode = (over) => Object.assign({ id: 'i1', invoiceNumber: '9001', invoiceStatus: 'past_due', issuedDate: '2026-01-01T09:00:00-06:00', dueDate: '2026-01-15', amounts: { total: 500, invoiceBalance: 120 }, client: { name: 'Mock Client' } }, over || {});
+check('graphql mock: a rejected amount leaf (validation error, no data) skips the whole root and never falls back to another leaf', () => {
+  const rejected = { errors: [{ message: "Field 'invoiceBalance' doesn't exist on type 'InvoiceAmounts' (mock validation error)" }] };
+  const d = logic.normalizeJobberGraphql(gqlSettings(), { invoices: rejected });
+  assert.strictEqual(d.supplied.invoices, false);
+  assert.deepStrictEqual(d.invoices, []);
+  assert.match(d.settings.headsUp.join('\n'), /error for "invoices": Field 'invoiceBalance'/);
+  // the same rejection coming back from the merge helper (page 1 of a paged read) behaves the same way
+  const m = logic.mergeJobberPages([{ json: rejected }], 'invoices');
+  assert.deepStrictEqual(logic.normalizeJobberGraphql(gqlSettings(), { invoices: m }).invoices, []);
+});
+check('graphql mock: a missing or null balance leaf stays unknown (null); the invoice total is never substituted', () => {
+  [{ amounts: { total: 500 } }, { amounts: { total: 500, invoiceBalance: null } }, { amounts: {} }, { amounts: null }].forEach((over) => {
+    const d = logic.normalizeJobberGraphql(gqlSettings(), { invoices: pageOf('invoices', [invNode(over)], false) });
+    assert.strictEqual(d.invoices.length, 1);
+    assert.strictEqual(d.invoices[0].balance, null, JSON.stringify(over));
+  });
+  const q = logic.normalizeJobberGraphql(gqlSettings(), { quotes: pageOf('quotes', [{ id: 'q1', quoteNumber: '1', quoteStatus: 'awaiting_response', sentAt: '2026-01-01T09:00:00-06:00', amounts: null, client: { name: 'C' } }], false) });
+  assert.strictEqual(q.quotes[0].total, null);
+});
+check('graphql mock: HTTP 429 and GraphQL THROTTLED responses fail the root closed (no partial digest, no retry loop in code)', () => {
+  const http429 = { json: { error: { message: '429 - Too Many Requests (mock)', httpCode: '429' } } };
+  const throttled = { json: { errors: [{ message: 'Throttled', extensions: { code: 'THROTTLED' } }] } };
+  [[http429], [{ json: pageOf('invoices', [invNode()], true, 'c1') }, http429], [{ json: pageOf('invoices', [invNode()], true, 'c1') }, throttled]].forEach((pages, i) => {
+    const m = logic.mergeJobberPages(pages, 'invoices');
+    assert.ok(!m.data, 'case ' + i + ' must not yield data');
+    const d = logic.normalizeJobberGraphql(gqlSettings(), { invoices: m });
+    assert.strictEqual(d.supplied.invoices, false, 'case ' + i);
+    assert.deepStrictEqual(d.invoices, [], 'case ' + i);
+  });
+  assert.match(logic.mergeJobberPages([http429], 'invoices').errors[0].message, /request failed: 429/);
+  // [TBD] automatic Retry-After handling is intentionally not implemented; the generated HTTP nodes must not retry blindly
+  W.nodes.filter((n) => n.type === 'n8n-nodes-base.httpRequest').forEach((n) => assert.ok(!n.retryOnFail, n.name + ' retryOnFail is a [TBD] until live behavior is known'));
+});
+check('graphql mock: empty, null and partial payloads do not throw and are labeled', () => {
+  const empty = logic.normalizeJobberGraphql(gqlSettings(), { jobs: pageOf('jobs', [], false), invoices: pageOf('invoices', [], false), quotes: pageOf('quotes', [], false) });
+  assert.deepStrictEqual([empty.jobs.length, empty.invoices.length, empty.quotes.length], [0, 0, 0]);
+  [null, undefined, {}, [], 'oops', 42, { data: null }, { jobs: { data: null } }, { jobs: { data: { jobs: null } } }, { jobs: { data: { jobs: { nodes: 'x', pageInfo: {} } } } }].forEach((raw) => {
+    const d = logic.normalizeJobberGraphql(gqlSettings(), raw);
+    assert.deepStrictEqual(d.supplied, { jobs: false, invoices: false, quotes: false }, JSON.stringify(raw));
+    assert.ok(d.settings.headsUp.length >= 1);
+  });
+  // GraphQL may return data AND errors together; the pack treats any errors array as a failed root rather than showing partial data
+  const both = { data: { invoices: { nodes: [invNode()], pageInfo: { hasNextPage: false, endCursor: null } } }, errors: [{ message: 'Partial failure (mock)' }] };
+  const d = logic.normalizeJobberGraphql(gqlSettings(), { invoices: both });
+  assert.strictEqual(d.supplied.invoices, false);
+  assert.match(d.settings.headsUp.join('\n'), /Partial failure \(mock\)/);
+});
+check('graphql mock: happy path through the merge helper equals the single-page path', () => {
+  const nodes = [invNode({ id: 'a', invoiceNumber: '1' }), invNode({ id: 'b', invoiceNumber: '2' }), invNode({ id: 'c', invoiceNumber: '3' })];
+  const paged = logic.mergeJobberPages([{ json: pageOf('invoices', nodes.slice(0, 2), true, 'c1') }, { json: pageOf('invoices', nodes.slice(2), false, 'c2') }], 'invoices');
+  assert.strictEqual(paged.pagesRead, 2);
+  const a = logic.normalizeJobberGraphql(gqlSettings(), { invoices: paged });
+  const b = logic.normalizeJobberGraphql(gqlSettings(), { invoices: pageOf('invoices', nodes, false) });
+  assert.deepStrictEqual(a.invoices, b.invoices);
+  assert.strictEqual(a.supplied.invoices, true);
+});
+check('workflows: no inline Authorization header, no Bearer or token literals, Jobber HTTP nodes use the OAuth2 placeholder credential and the version header', () => {
+  [W.wf, F.wf].forEach((w) => {
+    const text = JSON.stringify(w);
+    assert.ok(!/bearer\s+[A-Za-z0-9._-]{8,}/i.test(text), 'bearer literal');
+    assert.ok(!/"name":"authorization"/i.test(text), 'inline Authorization header');
+    assert.ok(!/(client_secret|refresh_token|access_token)"\s*:\s*"[^"]/i.test(text), 'token literal');
+    assert.strictEqual(w.active, false);
+    assert.ok(w.pinData === undefined || Object.keys(w.pinData).length === 0, 'pinData');
+  });
+  W.nodes.filter((n) => n.type === 'n8n-nodes-base.httpRequest').forEach((n) => {
+    assert.strictEqual(n.parameters.url, 'https://api.getjobber.com/api/graphql');
+    assert.ok(n.parameters.headerParameters.parameters.some((h) => h.name === 'X-JOBBER-GRAPHQL-VERSION' && /jobberGraphqlVersion/.test(h.value)));
+  });
+});
+
 // ---------------------------------------------------------------- 9. digest formatting
 const MSG = logic.renderMessage(CSV);
 check('digest: [TEST] label on subject, title, banner, and footer when testMode is on', () => {

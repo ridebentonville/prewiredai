@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased after v0.2.1 (test-only), 2026-11-30 (America/Chicago)
+
+- Tests only; no generator, workflow, or behavior change. `mock_jobber_test.cjs` 177 -> 183 checks: rejected amount leaf skips the root, missing or null balance stays unknown, HTTP 429 and GraphQL THROTTLED fail the root closed, empty/null/partial payloads, data-plus-errors responses, merge-versus-single-page equivalence, and no inline Authorization or token literals.
+- **[TBD]** automatic retry or Retry-After handling is not implemented. The pack fails the affected root closed and says so in a Heads-up. A test pins that the HTTP nodes do not retry blindly.
+- The public Jobber docs host refused automated fetches on 2026-11-30 (HTTP 403), so the 2026-09-25 pin was not re-verified against the live changelog. It stays as recorded on 2026-11-27.
+
 ## v0.2.1 (draft), 2026-11-28 (America/Chicago)
 
 Fixes from the adversarial review of v0.2.0. Still untested against a live Jobber account; nothing pushed or deployed.
