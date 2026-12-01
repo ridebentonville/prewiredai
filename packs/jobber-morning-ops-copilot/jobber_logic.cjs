@@ -752,6 +752,11 @@ function jobberPageInfoProblem(pi) {
   if (pi.hasNextPage === true && (typeof pi.endCursor !== 'string' || pi.endCursor === '')) return 'a page reported more results (hasNextPage true) but gave no endCursor (missing cursor), so the next page cannot be requested';
   return '';
 }
+// Only locally constructed pagination and transport diagnostics may flow into the owner digest.
+const safePageDiagnostic = Symbol('safePageDiagnostic');
+function pageFailure(message) {
+  return { errors: [{ message }], [safePageDiagnostic]: message };
+}
 function mergeJobberPages(items, key) {
   const nodes = [];
   let pageInfo = null;
@@ -763,10 +768,12 @@ function mergeJobberPages(items, key) {
     const pageNodes = gqlNodes(r, key);
     const connection = r && r.data && r.data[key];
     if (pageNodes === null || !connection || !connection.pageInfo) {
-      return { errors: [{ message: 'Expected a Jobber connection page with nodes and pageInfo' + (r && r.error ? ' (request failed: ' + String(r.error.message || r.error).slice(0, 120) + ')' : '') }] };
+      const status = String(r?.error?.httpCode || r?.error?.message || r?.error || '').match(/^(?:HTTP )?([45]\d{2})(?:\b|$)/);
+      const reason = r?.error ? ' (request failed' + (status ? ': ' + (String(r.error.message || '').startsWith('HTTP ') ? 'HTTP ' : '') + status[1] : '') + ')' : '';
+      return pageFailure('Expected a Jobber connection page with nodes and pageInfo' + reason);
     }
     const problem = jobberPageInfoProblem(connection.pageInfo);
-    if (problem) return { errors: [{ message: 'Malformed pagination on page ' + (pages + 1) + ': ' + problem }] };
+    if (problem) return pageFailure('Malformed pagination on page ' + (pages + 1) + ': ' + problem);
     const cursor = connection.pageInfo.endCursor;
     if (typeof cursor === 'string' && cursor !== '') {
       if (cursors.has(cursor)) return { errors: [{ message: 'Repeated cursor "' + cursor.slice(0, 40) + '" on page ' + (pages + 1) + ': Jobber returned a cursor already used, so paging would loop' }] };
@@ -776,7 +783,7 @@ function mergeJobberPages(items, key) {
     pageInfo = connection.pageInfo;
     pages++;
   }
-  if (!pageInfo) return { errors: [{ message: 'No Jobber pages were returned' }] };
+  if (!pageInfo) return pageFailure('No Jobber pages were returned');
   return { data: { [key]: { nodes, pageInfo } }, pagesRead: pages };
 }
 
@@ -792,11 +799,12 @@ function normalizeJobberGraphql(settings, raw) {
   let truncatedVisits = 0;
   let unverifiedVisits = 0;
   const dst = [];
-  const out = { jobs: [], invoices: [], quotes: [], supplied: { jobs: false, invoices: false, quotes: false } };
+  const out = { jobs: [], invoices: [], quotes: [], supplied: { jobs: false, invoices: false, quotes: false }, partial: {} };
   ['jobs', 'invoices', 'quotes'].forEach(function (k) {
     const r = resp(k);
     if (r && Array.isArray(r.errors) && r.errors.length) {
-      headsUp.push('Jobber returned an error for "' + k + '": ' + String((r.errors[0] && r.errors[0].message) || 'unknown error') + '. That part of the digest is skipped.');
+      const detail = r[safePageDiagnostic] ? ': ' + r[safePageDiagnostic] : '';
+      headsUp.push('Jobber returned an error for "' + k + '"' + detail + '. That part of the digest is skipped.');
       return;
     }
     const nodes = gqlNodes(r, k);
@@ -811,7 +819,23 @@ function normalizeJobberGraphql(settings, raw) {
       headsUp.push('Jobber "' + k + '" pagination could not be trusted (' + piProblem + '). That part of the digest is skipped rather than shown partial.');
       return;
     }
+    const byId = new Map();
+    const stable = value => {
+      if (Array.isArray(value)) return value.map(stable);
+      if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map(key => [key, stable(value[key])]));
+      return value;
+    };
+    for (const row of nodes) {
+      if (!row || isBlank(row.id)) continue;
+      const id = String(row.id);
+      if (byId.has(id) && JSON.stringify(stable(byId.get(id))) !== JSON.stringify(stable(row))) {
+        headsUp.push('Jobber "' + k + '" returned conflicting versions of the same record. That part of the digest is skipped.');
+        return;
+      }
+      byId.set(id, row);
+    }
     out.supplied[k] = true;
+    out.partial[k] = pi.hasNextPage;
     if (pi.hasNextPage === true) headsUp.push('Jobber "' + k + '" stopped with more pages available (' + nodes.length + ' records read, cap ' + JOBBER_MAX_PAGES_PER_ROOT + ' requests per root). Counts, totals and ranking are incomplete.');
     const seen = new Set();
     let skipped = 0;
@@ -956,7 +980,7 @@ function jobsQueue(data) {
     return String(a.id) < String(b.id) ? -1 : (String(a.id) > String(b.id) ? 1 : 0);
   });
   out.total = out.items.length;
-  if (out.total === 0 && out.unrecognized) out.computed = false;
+  if (out.total === 0 && (out.unrecognized || data.partial?.jobs)) out.computed = false;
   if (out.unrecognized > 0) out.headsUp.push(out.unrecognized + ' ' + plural(out.unrecognized, 'job') + ' had a status this pack does not recognize and ' + plural(out.unrecognized, 'was', 'were') + ' not triaged.');
   if (noEnd > 0) out.headsUp.push(noEnd + ' Late ' + plural(noEnd, 'job') + ' ' + plural(noEnd, 'has', 'have') + ' no end time, so how late cannot be shown.');
   if (futureEnd) out.headsUp.push(futureEnd + ' Late job records have a future end time, so lateness cannot be calculated.');
@@ -993,6 +1017,7 @@ function invoicingQueue(data) {
       return String(a.id) < String(b.id) ? -1 : (String(a.id) > String(b.id) ? 1 : 0);
     });
     out.ready.count = out.ready.items.length;
+    if (!out.ready.count && data.partial?.jobs) out.ready.computed = false;
     if (unknownStatus) {
       if (!out.ready.count) out.ready.computed = false;
       out.headsUp.push('Requires Invoicing could not be checked for ' + unknownStatus + ' job(s) with an unrecognized status.');
@@ -1028,7 +1053,7 @@ function invoicingQueue(data) {
     });
     out.pastDue.count = out.pastDue.items.length;
     out.pastDue.total = out.pastDue.items.reduce(function (a, i) { return a + i.balance; }, 0);
-    if (out.pastDue.count === 0 && (noBalance || noDue || unknownStatus)) out.pastDue.computed = false;
+    if (out.pastDue.count === 0 && (noBalance || noDue || unknownStatus || data.partial?.invoices)) out.pastDue.computed = false;
     if (unknownStatus) out.headsUp.push(unknownStatus + ' invoice records had no recognized status and were skipped.');
     if (noBalance > 0) out.headsUp.push(noBalance + ' open ' + plural(noBalance, 'invoice') + ' ' + plural(noBalance, 'has', 'have') + ' no balance in the data and ' + plural(noBalance, 'was', 'were') + ' skipped.');
     if (noDue > 0) out.headsUp.push(noDue + ' open ' + plural(noDue, 'invoice') + ' ' + plural(noDue, 'has', 'have') + ' no due date and were skipped because the age threshold cannot be checked.');
@@ -1071,7 +1096,7 @@ function quoteQueue(data) {
   if (noTotal > 0) out.headsUp.push(noTotal + ' quote' + (noTotal === 1 ? '' : 's') + ' awaiting a response ' + plural(noTotal, 'has', 'have') + ' no total and ' + plural(noTotal, 'was', 'were') + ' skipped.');
   if (noDate > 0) out.headsUp.push(noDate + ' quote' + (noDate === 1 ? '' : 's') + ' awaiting a response ' + plural(noDate, 'has', 'have') + ' no send date and ' + plural(noDate, 'was', 'were') + ' skipped.');
   if (future > 0) out.headsUp.push(future + ' quote' + (future === 1 ? '' : 's') + ' ' + plural(future, 'has', 'have') + ' a send date in the future and ' + plural(future, 'was', 'were') + ' skipped.');
-  if (out.items.length === 0 && (noDate || noTotal || unknownStatus)) out.computed = false;
+  if (out.items.length === 0 && (noDate || noTotal || unknownStatus || data.partial?.quotes)) out.computed = false;
   if (unknownStatus) out.headsUp.push(unknownStatus + ' quote records had no recognized status and were skipped.');
   return out;
 }
@@ -1104,10 +1129,10 @@ function renderMessage(data) {
   L.push('');
   L.push('## Today at a glance');
   L.push('');
-  L.push(jq.computed ? '- Jobs needing attention: ' + jq.total + ' (' + jq.counts.late + ' late, ' + jq.counts.action_required + ' action required, ' + jq.counts.unscheduled + ' unscheduled)' : '- Jobs needing attention: not available (see Heads-up)');
-  L.push(inv.ready.computed ? '- Ready to invoice: ' + inv.ready.count + ' ' + plural(inv.ready.count, 'job') + (inv.ready.total === null ? '' : ' (' + fmtMoney(inv.ready.total) + (inv.ready.knownTotalCount < inv.ready.count ? ' for the ' + inv.ready.knownTotalCount + ' with a total' : '') + ')') : '- Ready to invoice: not available (see Heads-up)');
-  L.push(inv.pastDue.computed ? '- Past-due invoices: ' + inv.pastDue.count + ' ' + plural(inv.pastDue.count, 'invoice') + ' with ' + fmtMoney(inv.pastDue.total) + ' outstanding (' + s.pastDueMinDays + '+ ' + plural(s.pastDueMinDays, 'day') + ' past the due date)' : '- Past-due invoices: not available (see Heads-up)');
-  L.push(qq.computed ? '- Stalled quotes worth a call: ' + qq.count + ' ' + plural(qq.count, 'quote') + ' worth ' + fmtMoney(qq.total) + ' (' + fmtMoney(s.quoteMinValue) + '+, still awaiting a response ' + s.quoteStalledDays + '+ days after sending)' : '- Stalled quotes worth a call: not available (see Heads-up)');
+  L.push(jq.computed ? '- Jobs needing attention: ' + (data.partial?.jobs ? 'in pages read: ' : '') + jq.total + ' (' + jq.counts.late + ' late, ' + jq.counts.action_required + ' action required, ' + jq.counts.unscheduled + ' unscheduled)' : '- Jobs needing attention: not available (see Heads-up)');
+  L.push(inv.ready.computed ? '- Ready to invoice: ' + (data.partial?.jobs ? 'in pages read: ' : '') + inv.ready.count + ' ' + plural(inv.ready.count, 'job') + (inv.ready.total === null ? '' : ' (' + fmtMoney(inv.ready.total) + (inv.ready.knownTotalCount < inv.ready.count ? ' for the ' + inv.ready.knownTotalCount + ' with a total' : '') + ')') : '- Ready to invoice: not available (see Heads-up)');
+  L.push(inv.pastDue.computed ? '- Past-due invoices: ' + (data.partial?.invoices ? 'in pages read: ' : '') + inv.pastDue.count + ' ' + plural(inv.pastDue.count, 'invoice') + ' with ' + fmtMoney(inv.pastDue.total) + ' outstanding (' + s.pastDueMinDays + '+ ' + plural(s.pastDueMinDays, 'day') + ' past the due date)' : '- Past-due invoices: not available (see Heads-up)');
+  L.push(qq.computed ? '- Stalled quotes worth a call: ' + (data.partial?.quotes ? 'in pages read: ' : '') + qq.count + ' ' + plural(qq.count, 'quote') + ' worth ' + fmtMoney(qq.total) + ' (' + fmtMoney(s.quoteMinValue) + '+, still awaiting a response ' + s.quoteStalledDays + '+ days after sending)' : '- Stalled quotes worth a call: not available (see Heads-up)');
 
   L.push('');
   L.push('## 1. Unscheduled, Late & Action Required jobs');

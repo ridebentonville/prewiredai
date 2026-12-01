@@ -798,7 +798,8 @@ check('graphql: errors, missing data, and more pages become Heads-up lines, not 
   };
   const d = logic.normalizeJobberGraphql(gqlSettings(), resp);
   const h = d.settings.headsUp.join('\n');
-  assert.match(h, /error for "jobs": Field "jobStatus" does not exist/);
+  assert.match(h, /error for "jobs"\. That part of the digest is skipped/);
+  assert.doesNotMatch(h, /Field "jobStatus"/);
   assert.match(h, /"invoices" read returned no usable data/);
   assert.match(h, /"quotes" stopped with more pages available \(1 records read, cap 20 requests per root\)/);
   assert.deepStrictEqual(d.supplied, { jobs: false, invoices: false, quotes: true });
@@ -903,7 +904,8 @@ check('graphql: a page error or an unusable page makes the whole root unusable (
   assert.match(logic.mergeJobberPages([{ json: { data: { jobs: { nodes: [] } } } }], 'jobs').errors[0].message, /nodes and pageInfo/);
   const d = logic.normalizeJobberGraphql(gqlSettings(), { jobs: err, invoices: bad });
   const h = d.settings.headsUp.join('\n');
-  assert.match(h, /error for "jobs": Throttled/);
+  assert.match(h, /error for "jobs"\. That part of the digest is skipped/);
+  assert.doesNotMatch(h, /Throttled/);
   assert.match(h, /error for "invoices": Expected a Jobber connection page/);
   assert.deepStrictEqual(d.supplied, { jobs: false, invoices: false, quotes: false });
 });
@@ -943,7 +945,8 @@ check('graphql mock: a rejected amount leaf (validation error, no data) skips th
   const d = logic.normalizeJobberGraphql(gqlSettings(), { invoices: rejected });
   assert.strictEqual(d.supplied.invoices, false);
   assert.deepStrictEqual(d.invoices, []);
-  assert.match(d.settings.headsUp.join('\n'), /error for "invoices": Field 'invoiceBalance'/);
+  assert.match(d.settings.headsUp.join('\n'), /error for "invoices"\. That part of the digest is skipped/);
+  assert.doesNotMatch(d.settings.headsUp.join('\n'), /Field 'invoiceBalance'/);
   // the same rejection coming back from the merge helper (page 1 of a paged read) behaves the same way
   const m = logic.mergeJobberPages([{ json: rejected }], 'invoices');
   assert.deepStrictEqual(logic.normalizeJobberGraphql(gqlSettings(), { invoices: m }).invoices, []);
@@ -983,7 +986,8 @@ check('graphql mock: empty, null and partial payloads do not throw and are label
   const both = { data: { invoices: { nodes: [invNode()], pageInfo: { hasNextPage: false, endCursor: null } } }, errors: [{ message: 'Partial failure (mock)' }] };
   const d = logic.normalizeJobberGraphql(gqlSettings(), { invoices: both });
   assert.strictEqual(d.supplied.invoices, false);
-  assert.match(d.settings.headsUp.join('\n'), /Partial failure \(mock\)/);
+  assert.match(d.settings.headsUp.join('\n'), /error for "invoices"\. That part of the digest is skipped/);
+  assert.doesNotMatch(d.settings.headsUp.join('\n'), /Partial failure/);
 });
 check('graphql mock: happy path through the merge helper equals the single-page path', () => {
   const nodes = [invNode({ id: 'a', invoiceNumber: '1' }), invNode({ id: 'b', invoiceNumber: '2' }), invNode({ id: 'c', invoiceNumber: '3' })];
