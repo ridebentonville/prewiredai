@@ -422,7 +422,7 @@ export const templatePacks: TemplatePack[] = [
       },
       {
         q: "Is there a pilot?",
-        a: "A 10-Day Founding Client Pilot is planned for this pack. Use the Book a 15-min ops audit button on this page to talk it through. Pricing coming soon.",
+        a: "A 10-Day Founding Client Pilot is planned for this pack. Use the Book a 15-min discovery call button on this page to talk it through. Pricing coming soon.",
       },
       {
         q: "Has it been tested live?",
@@ -548,7 +548,7 @@ export const templatePacks: TemplatePack[] = [
       },
       {
         q: "Is there a pilot?",
-        a: "A pilot is planned for this pack. Use the Book a 15-min ops audit button on this page to talk it through. Pricing coming soon.",
+        a: "A pilot is planned for this pack. Use the Book a 15-min discovery call button on this page to talk it through. Pricing coming soon.",
       },
       {
         q: "Has it been tested live?",
@@ -667,7 +667,7 @@ export const templatePacks: TemplatePack[] = [
       },
       {
         q: "Is there a pilot?",
-        a: "A pilot is planned for this pack. Use the Book a 15-min ops audit button on this page to talk it through. Pricing coming soon.",
+        a: "A pilot is planned for this pack. Use the Book a 15-min discovery call button on this page to talk it through. Pricing coming soon.",
       },
       {
         q: "Has it been tested live?",

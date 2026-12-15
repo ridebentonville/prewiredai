@@ -101,7 +101,7 @@ export const siteConfig = {
     "Open to GTM engineering, RevOps and FDE roles, plus fixed-price builds.",
   /**
    * Cal.com booking profile (live event types: "15 min meeting" and "30 min meeting").
-   * Leave empty and the "Book a call" / "Book a 15-min ops audit" buttons are hidden.
+   * Leave empty and the "Book a call" / "Book a 15-min discovery call" buttons are hidden.
    */
   schedulingUrl: "https://cal.com/bryce-nelson-kj6s9i",
   social: {
