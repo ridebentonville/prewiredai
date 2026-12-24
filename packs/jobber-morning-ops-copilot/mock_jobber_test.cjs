@@ -49,8 +49,7 @@ function report() {
   console.log(passed + ' passed');
 }
 
-// Pattern is assembled from fragments so this file itself contains none of the banned strings.
-const BANNED = new RegExp([['viv', 'int'], ['bri', 'nks'], ['\\bad', 't\\b'], ['home\\s*sec', 'urity'], ['alarm\\s+', 'company'], ['sol', 'ar-only'], ['Cedar Ridge', ' Mechanical'], ['Cedar ', '& Pine']].map((p) => p.join('')).join('|'), 'i');
+const BANNED = require("../../tests/banned_terms.cjs");
 const BAD_OUTPUT = /\b(NaN|undefined|null|Infinity)\b/;
 const SECRET = /xox[bap]-|sk-[A-Za-z0-9]{16,}|Bearer\s+[A-Za-z0-9._-]{12,}|client_secret|-----BEGIN|AKIA[0-9A-Z]{12}|\b[0-9a-f]{32,}\b/i;
 

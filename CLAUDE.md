@@ -4,15 +4,22 @@ Guidance for working on Bryce Nelson's public portfolio (prewiredai.com).
 
 ## Project
 
-Static site based on Ryan Fitzgerald's devportfolio (MIT): Astro and Tailwind CSS v4. Content is config-driven from `src/config.ts`.
+Static site based on Ryan Fitzgerald's devportfolio (MIT).
+
+- `src/config.ts` holds portfolio content and offers.
+- `src/pages/` contains `index.astro`, `calculators.astro`, `templates.astro` and `templates/[slug].astro`.
+- `src/templates.ts` supplies pack content and data for static page generation.
+- `packs/` contains three n8n template packs, each with its own `mock_*_test.cjs`.
 
 ## Commands
 
 ```bash
 npm run dev       # Local server
-npm run build     # Production build
+npm run verify    # Build the site and run pack and contract tests
 npm run preview   # Preview the production build
 ```
+
+Pack tests read private regex patterns from `BANNED_TERMS_FILE`, then `BANNED_TERMS` (comma or newline separated), then the ignored root file `.banned-terms.local`. Use one pattern per file line. Without patterns, only blocklist checks are skipped.
 
 ## Rules for content
 
@@ -26,10 +33,3 @@ npm run preview   # Preview the production build
 - Do not add Salesforce, Figma, or formal UX to the skills.
 - Do not add a reporting-automation case study.
 - Keep the MIT license and the credit to Ryan Fitzgerald.
-
-## Layout
-
-- Components in `src/components/` read `siteConfig` and hide themselves when their list is empty.
-- `src/pages/index.astro` is the only page.
-- Accent color is `siteConfig.accentColor`.
-- Tailwind v4 is loaded with `@tailwindcss/vite`. There is no `tailwind.config.js`.

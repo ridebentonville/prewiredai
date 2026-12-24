@@ -226,7 +226,6 @@ export const siteConfig = {
         "Production Guardrails: draft-first approval, test mode on by default, pre-launch edge-case tests, and an owner-signed Go-Live checklist",
         "Handoff notes and a rollback switch so the agent can be paused without deleting the workflow",
       ],
-      price: "[Proposed / TBD] — custom quote",
     },
     {
       name: "Account Health & Onboarding QA Agent",
@@ -237,7 +236,6 @@ export const siteConfig = {
         "Production Guardrails: test mode and dry-run defaults, draft-only check-ins, approved-rows-only CRM updates, and an owner-signed Go-Live checklist",
         "Handoff notes and a rollback switch; no silent overwrites or deletes",
       ],
-      price: "[Proposed / TBD] — custom quote",
     },
   ] satisfies Offer[],
   ventures: [
