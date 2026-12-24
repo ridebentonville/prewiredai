@@ -158,8 +158,7 @@ check('credentials are placeholders only; no pinData', () => {
 check('no secret-looking values in the workflow', () => {
   assert.ok(!/xox[bap]-|sk-[A-Za-z0-9]{16,}|Bearer\s+[A-Za-z0-9._-]{12,}|client_secret|-----BEGIN|AKIA[0-9A-Z]{12}|\b[0-9a-f]{32,}\b/i.test(wfText));
 });
-// Pattern is assembled from fragments so this file itself contains none of the banned strings.
-const BANNED = new RegExp([['viv', 'int'], ['bri', 'nks'], ['home\\s*sec', 'urity'], ['smart[-\\s]?', 'home'], ['alarm\\s+', 'company']].map((p) => p.join('')).join('|'), 'i');
+const BANNED = require("../../tests/banned_terms.cjs");
 check('no banned brand or category strings in workflow, logic, fixtures, or this test', () => {
   const files = ['workflow.n8n.json', 'unassigned-aging-watch.json', 'dispatch_logic.cjs', 'build_workflow.cjs', 'build_aging_workflow.cjs', 'build_csv_fallback_workflow.cjs', 'servicetitan-csv-fallback-triage.json', 'README.md', 'CHANGELOG.md']
     .concat(fs.readdirSync(path.join(HERE, 'fixtures')).map((f) => path.join('fixtures', f)));
